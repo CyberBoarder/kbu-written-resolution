@@ -4,7 +4,7 @@ services:
     name: kbu-written-resolution
     runtime: node
     plan: free
-    region: singapore
+    region: ohio          # Neon DB(AWS us-east-2 Ohio)와 같은 지역
     buildCommand: npm ci --omit=dev
     startCommand: node server.js
     healthCheckPath: /api/health

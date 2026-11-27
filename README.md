@@ -34,7 +34,7 @@ render.yaml, Dockerfile, docker-compose.yml
 | 데이터 | [Neon](https://neon.com) Free Postgres | 1GB, 5분 미사용 시 일시정지(다음 요청 때 1초 내 재개) |
 
 ### 2-1. Neon (DB)
-1. neon.com 가입(GitHub 로그인 가능) → New Project → Region **AWS Asia Pacific (Singapore)** 권장.
+1. neon.com 가입(GitHub 로그인 가능) → New Project → Region은 Render 서버와 같은 지역으로(현재 설정: **AWS US East 2 (Ohio)** ↔ Render `ohio`).
 2. Connection string 복사 (`postgresql://...neon.tech/neondb?sslmode=require`). 이 값이 `DATABASE_URL`입니다. 외부에 공유하지 않습니다.
 
 ### 2-2. Render (웹)
