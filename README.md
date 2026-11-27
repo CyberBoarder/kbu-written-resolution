@@ -45,7 +45,8 @@ render.yaml, Dockerfile, docker-compose.yml
    - `DATABASE_URL`: 2-1의 연결 문자열
    - `STORE=pg`, `TRUST_PROXY=1` (블루프린트면 자동)
    - 메일은 나중에: `MAIL_RELAY_URL`, `MAIL_RELAY_KEY` (4절)
-3. 배포가 끝나면 `https://<서비스명>.onrender.com` 주소가 생깁니다. `/api/health`가 `{"ok":true}`면 정상.
+3. 배포가 끝나면 `https://kbu-written-resolution.onrender.com` 주소가 생깁니다(이름이 이미 쓰이면 Render가 뒤에 문자를 붙임). HTTPS는 자동. `/api/health`가 `{"ok":true}`면 정상.
+4. (선택) 학교 주소를 쓰려면 Render → Settings → Custom Domains에 `vote.kbu.ac.kr` 같은 이름을 추가하고, 전산팀이 학교 DNS에 `CNAME → <서비스>.onrender.com`을 등록하면 인증서까지 자동 발급됩니다.
 
 ### 2-3. 회의 등록 (명단·심의자료)
 1. 담당자 PC에서 `seed/meeting.json`과 `seed/materials/`를 준비(형식은 `seed/example.meeting.json`) → `npm run bundle` → `seed/meeting.bundle.json` 생성.
@@ -78,7 +79,7 @@ node --env-file=.env server.js
 
 ## 4. 메일 발송 연결 (담당자 계정, 나중에)
 
-1. 담당자 구글 계정으로 `apps-script/MailRelay.gs` 배포(파일 상단 안내 1~5).
+1. **발신자 = Apps Script를 배포한 계정**입니다. 담당자(발신 계정) 본인이 로그인해 `apps-script/MailRelay.gs`를 배포합니다(파일 상단 안내 1~5). 위원이 메일에 회신하면 담당자에게 갑니다.
 2. 편집기에서 `testPdf` 실행 → 서명 이미지가 든 PDF가 오는지 확인.
 3. Render 환경변수 `MAIL_RELAY_URL`, `MAIL_RELAY_KEY` 입력 → 재배포.
 - 위원은 **명단에 등록된 주소로만** 받을 수 있고(화면엔 `ab***@…`로 가려 표시), 1인 3회까지. 관리자는 현황 화면에서 재발송.

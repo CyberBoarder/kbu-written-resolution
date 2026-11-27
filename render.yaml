@@ -1,7 +1,7 @@
 # Render 블루프린트 (무료 웹 서비스). 데이터는 Neon 등 외부 PostgreSQL 에 저장 (무료 웹 서비스 디스크는 재시작 시 사라짐)
 services:
   - type: web
-    name: written-resolution
+    name: kbu-written-resolution
     runtime: node
     plan: free
     region: singapore
@@ -23,3 +23,5 @@ services:
         sync: false
       - key: MAIL_RELAY_KEY
         sync: false
+      - key: MAIL_SENDER_NAME
+        value: 입학정원조정위원회 서면결의
