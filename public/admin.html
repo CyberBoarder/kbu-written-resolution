@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<meta name="robots" content="noindex"/>
+<title>서면결의 관리자</title>
+<link rel="stylesheet" href="/style.css"/>
+<script src="/form.js"></script>
+<style>
+main { max-width: 1100px }
+nav.tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px }
+nav.tabs button { background: #e2e8f0; color: var(--ink); padding: 8px 14px }
+nav.tabs button.on { background: var(--brand); color: #fff }
+.kpi { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin-bottom: 12px }
+.kpi div { background: var(--soft); border-radius: 10px; padding: 12px }
+.kpi b { display: block; font-size: 24px }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px }
+@media (max-width: 640px) { .grid2 { grid-template-columns: 1fr } }
+td button { padding: 6px 10px; font-size: 13px }
+.code { font: 700 28px/1.2 ui-monospace, Menlo, monospace; letter-spacing: 4px; background: #fef9c3; padding: 10px 14px; border-radius: 10px; display: inline-block }
+</style>
+</head>
+<body>
+<header class="top"><h1>서면결의 관리자</h1><p id="hd-sub">로그인하세요.</p></header>
+<main>
+  <form id="login" class="card" style="max-width:420px">
+    <h2>관리자 로그인</h2>
+    <label class="field"><span>비밀번호</span><input id="pw" type="password" required autocomplete="current-password"/></label>
+    <p class="err" id="login-err"></p>
+    <button class="block">로그인</button>
+  </form>
+
+  <div id="app" hidden>
+    <div class="card">
+      <div class="row" style="align-items:end">
+        <label class="field" style="flex:3;margin:0"><span>서면결의(회의)</span><select id="meeting"></select></label>
+        <button type="button" class="sub" id="btn-import" style="flex:none">회의 파일 가져오기</button>
+        <button type="button" class="sub" id="btn-copy" style="flex:none">이 회의 복제</button>
+        <button type="button" class="sub" id="btn-logout" style="flex:none">로그아웃</button>
+      </div>
+      <input type="file" id="import-file" accept=".json,application/json" hidden/>
+      <p id="code-box" hidden></p>
+    </div>
+
+    <nav class="tabs" id="tabs">
+      <button data-tab="status" class="on">진행 현황</button><button data-tab="results">결과 집계</button><button data-tab="print">결의서 출력</button>
+      <button data-tab="settings">회의 설정</button><button data-tab="agenda">안건·자료</button><button data-tab="members">위원 명단</button><button data-tab="data">백업·로그</button>
+    </nav>
+
+    <section class="card" data-panel="status">
+      <div class="kpi" id="kpi"></div>
+      <p class="muted">10초마다 자동 새로고침 · <span id="updated"></span></p>
+      <div class="scroll-x"><table class="list"><thead><tr><th>#</th><th>소속·직위</th><th>성명</th><th>상태</th><th>의견</th><th>접수</th><th></th></tr></thead><tbody id="roster"></tbody></table></div>
+      <div id="voided"></div>
+    </section>
+
+    <section class="card" data-panel="results" hidden><div id="results"></div></section>
+
+    <section class="card" data-panel="print" hidden>
+      <h2>결의서 출력</h2>
+      <p class="muted">첨부 양식과 같은 A4 결의서를 위원 순서대로 출력합니다. 인쇄 창에서 "PDF로 저장"을 고르면 PDF 파일이 됩니다.</p>
+      <div class="row"><button type="button" id="print-all">전체 출력 (미제출은 빈 양식)</button><button type="button" class="sub" id="print-done">제출자만 출력</button></div>
+      <div class="rf-wrap" id="print-preview"><div></div></div>
+    </section>
+
+    <form class="card" data-panel="settings" id="settings" hidden>
+      <h2>회의 설정</h2>
+      <div class="grid2">
+        <label class="field"><span>회의 이름(관리용)</span><input type="text" name="title"/></label>
+        <label class="field"><span>상태</span><select name="status"><option value="draft">준비</option><option value="open">진행(제출 가능)</option><option value="closed">마감</option><option value="archived">보관(입장 불가)</option></select></label>
+        <label class="field"><span>시작 시각 (비우면 즉시)</span><input type="datetime-local" name="opensAt"/></label>
+        <label class="field"><span>마감 시각 (비우면 수동 마감)</span><input type="datetime-local" name="closesAt"/></label>
+        <label class="field"><span>접수번호 머리글</span><input type="text" name="receiptPrefix"/></label>
+      </div>
+      <h3>서면결의서 양식 문구</h3>
+      <div class="grid2">
+        <label class="field"><span>제목</span><input type="text" name="form.title"/></label>
+        <label class="field"><span>위원회명</span><input type="text" name="form.committeeLabel"/></label>
+        <label class="field"><span>결의일자 (예: 2026.11.27.(금))</span><input type="text" name="form.dateLabel"/></label>
+        <label class="field"><span>하단 날짜 (예: 2026년 11월 27일)</span><input type="text" name="form.signDate"/></label>
+      </div>
+      <label class="field"><span>안내 문장</span><input type="text" name="form.intro"/></label>
+      <label class="field"><span>안건 아래 참고 문구</span><input type="text" name="form.agendaNote"/></label>
+      <div class="row"><button>저장</button><button type="button" class="sub" id="reissue">입장 코드 재발급</button></div>
+      <p class="err" id="settings-err"></p>
+    </form>
+
+    <section class="card" data-panel="agenda" hidden>
+      <h2>안건·심의자료</h2>
+      <p class="muted">"결의서 표기"는 의견표 첫 칸에 들어가는 글자(줄바꿈 가능). 비우면 안건명을 씁니다.</p>
+      <div id="agenda-list"></div>
+      <div class="row"><button type="button" class="sub" id="agenda-add">안건 추가</button><button type="button" id="agenda-save">안건 저장</button></div>
+      <p class="err" id="agenda-err"></p>
+    </section>
+
+    <section class="card" data-panel="members" hidden>
+      <h2>위원 명단</h2>
+      <p class="muted">한 줄에 한 명: <b>소속 [Tab] 직위 [Tab] 성명 [Tab] 이메일</b> (엑셀에서 4열을 복사해 붙여넣기). 줄 순서가 출력 순서입니다. 제출한 위원은 무효화 전에는 뺄 수 없습니다.</p>
+      <textarea id="members-tsv" style="min-height:360px;font-family:ui-monospace,Menlo,monospace;font-size:13px"></textarea>
+      <div class="row"><button type="button" id="members-save">명단 저장</button></div>
+      <p class="err" id="members-err"></p>
+    </section>
+
+    <section class="card" data-panel="data" hidden>
+      <h2>백업·내보내기</h2>
+      <div class="row"><a class="btn" id="dl-csv">결과 CSV (엑셀)</a><a class="btn sub" href="/api/admin/backup">전체 백업 JSON (서명 포함)</a></div>
+      <p class="muted">전체 백업에는 서명 이미지가 들어 있습니다. 공유 범위를 제한해 보관하세요.</p>
+      <h3>메일 발송 기록</h3><div class="scroll-x"><table class="list"><thead><tr><th>시각</th><th>대상</th><th>주소</th><th>요청</th><th>결과</th></tr></thead><tbody id="mail-log"></tbody></table></div>
+      <h3>감사 로그 <button type="button" class="sub" id="load-audit" style="padding:4px 10px;font-size:13px">불러오기</button></h3>
+      <div class="scroll-x"><table class="list"><thead><tr><th>시각(KST)</th><th>주체</th><th>동작</th><th>내용</th><th>IP</th></tr></thead><tbody id="audit"></tbody></table></div>
+    </section>
+  </div>
+</main>
+<script src="/admin.js"></script>
+</body>
+</html>

@@ -1,0 +1,18 @@
+{
+  "name": "written-resolution",
+  "version": "1.0.0",
+  "private": true,
+  "description": "위원회 온라인 서면결의 시스템 (입장·본인확인·자료열람·의견·자필서명·결의서 발급·관리자)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test.js",
+    "bundle": "node scripts/make-bundle.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "pg": "^8.13.1"
+  }
+}

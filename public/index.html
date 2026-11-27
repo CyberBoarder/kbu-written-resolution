@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>위원회 서면결의</title>
+<link rel="stylesheet" href="/style.css"/>
+<script src="/form.js"></script>
+<script src="/signature.js"></script>
+</head>
+<body>
+<header class="top"><h1 id="hd-title">위원회 서면결의</h1><p id="hd-sub">입장 코드와 성명을 입력해 주세요.</p></header>
+<main>
+  <div class="steps" id="steps" hidden><i></i><i></i><i></i><i></i></div>
+
+  <!-- ① 입장 -->
+  <form id="s-enter" class="card">
+    <h2>위원 확인</h2>
+    <label class="field"><span>입장 코드</span><input id="code" type="text" autocomplete="off" autocapitalize="characters" required placeholder="안내받은 코드"/></label>
+    <label class="field"><span>성명</span><input id="name" type="text" autocomplete="name" required placeholder="예: 홍길동"/></label>
+    <p class="err" id="enter-err"></p>
+    <button class="block">입장</button>
+    <p class="muted">위원 명단에 등록된 성명과 일치해야 입장할 수 있습니다. 이미 제출하신 경우 같은 방법으로 입장하면 제출한 결의서를 다시 볼 수 있습니다.</p>
+  </form>
+
+  <!-- ② 본인 확인 · 개인정보 동의 -->
+  <form id="s-confirm" class="card" hidden>
+    <h2>본인 확인</h2>
+    <div class="who"><b>소속</b><span id="who-org"></span><b>직위</b><span id="who-pos"></span><b>성명</b><span id="who-name"></span></div>
+    <label class="check"><input type="checkbox" required/><span>위 소속·직위·성명이 본인과 일치합니다.</span></label>
+    <details open class="muted">
+      <summary><b>개인정보 수집·이용 안내</b></summary>
+      <ul>
+        <li>수집 항목: 성명, 소속·직위, 의견, 자필서명 이미지, 접속 IP·시각</li>
+        <li>이용 목적: 위원회 서면결의 진행 및 결과 증빙</li>
+        <li>보유 기간: 위원회 회의록 보존 기간(관련 규정에 따름)</li>
+        <li>동의하지 않으시면 온라인 서면결의에 참여할 수 없으며, 담당 부서에 서면 제출로 참여하실 수 있습니다.</li>
+      </ul>
+    </details>
+    <label class="check"><input type="checkbox" required/><span>개인정보 수집·이용에 동의합니다.</span></label>
+    <div class="row"><button type="button" class="sub" data-logout>본인이 아닙니다</button><button>다음</button></div>
+  </form>
+
+  <!-- ③ 심의자료 -->
+  <form id="s-material" class="card" hidden>
+    <h2>심의자료 확인</h2>
+    <div id="materials"></div>
+    <label class="check"><input type="checkbox" required/><span>심의자료를 확인했습니다.</span></label>
+    <button class="block">의견 작성으로</button>
+  </form>
+
+  <!-- ④ 의견·서명 -->
+  <form id="s-ballot" class="card" hidden>
+    <h2>의견 및 서명</h2>
+    <p class="muted" id="ballot-intro"></p>
+    <div id="ballot-items"></div>
+    <h3>자필서명</h3>
+    <p class="muted">아래 칸에 손가락이나 마우스로 서명해 주세요.</p>
+    <canvas class="pad" id="pad" width="900" height="380" aria-label="서명란"></canvas>
+    <p><button type="button" class="sub" id="erase">다시 쓰기</button></p>
+    <label class="check"><input type="checkbox" required id="agree"/><span>위 의견을 확인하였으며, 본인이 직접 서명합니다.</span></label>
+    <p class="err" id="ballot-err"></p>
+    <div class="row"><button type="button" class="sub" id="back-material">자료 다시 보기</button><button id="submit-btn">제출</button></div>
+  </form>
+
+  <!-- ⑤ 완료 -->
+  <section id="s-done" class="card" hidden>
+    <p class="ok-banner" id="done-banner">서면결의서가 제출되었습니다.</p>
+    <div class="who" id="done-info"></div>
+    <div class="rf-wrap" id="done-preview"><div></div></div>
+    <div class="row">
+      <button type="button" data-print>인쇄 / PDF 저장</button>
+      <button type="button" id="mail-btn">내 메일로 받기</button>
+    </div>
+    <p class="muted" id="mail-msg"></p>
+    <p><button type="button" class="sub block" data-logout>나가기</button></p>
+  </section>
+
+  <!-- 마감 -->
+  <section id="s-closed" class="card" hidden>
+    <h2>제출 기간이 아닙니다</h2>
+    <p class="muted">이 서면결의는 현재 제출을 받지 않습니다. 문의는 담당 부서로 연락해 주세요.</p>
+    <button type="button" class="sub block" data-logout>나가기</button>
+  </section>
+</main>
+
+<!-- 제출 직후 팝업 -->
+<div class="modal" id="popup" hidden role="dialog" aria-modal="true" aria-labelledby="popup-title">
+  <div class="sheet">
+    <h2 id="popup-title" style="margin:0 0 6px">제출 완료 — 본인 서면결의서</h2>
+    <p class="muted" style="margin:0">아래 결의서가 그대로 접수되었습니다. 필요하시면 인쇄·PDF로 저장하거나 메일로 받으세요.</p>
+    <div class="rf-wrap" id="popup-preview"><div></div></div>
+    <div class="row">
+      <button type="button" data-print>인쇄 / PDF 저장</button>
+      <button type="button" id="popup-mail">내 메일로 받기</button>
+      <button type="button" class="sub" id="popup-close">닫기</button>
+    </div>
+    <p class="muted" id="popup-mail-msg"></p>
+  </div>
+</div>
+<script src="/vote.js"></script>
+</body>
+</html>

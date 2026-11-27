@@ -1,0 +1,105 @@
+// 자체 점검: 예시 명단(가짜)으로 서버를 띄워 입장→동의→제출→중복 차단→무효화→재제출→관리자 집계를 확인
+// 실행: node test.js
+'use strict';
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const zlib = require('zlib');
+const { spawn } = require('child_process');
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'resolution-test-'));
+fs.mkdirSync(path.join(tmp, 'seed'));
+fs.copyFileSync(path.join(__dirname, 'seed', 'example.meeting.json'), path.join(tmp, 'seed', 'meeting.json'));
+const PORT = 18000 + Math.floor(Math.random() * 1000);
+const base = `http://127.0.0.1:${PORT}`;
+
+function png(w, h) {   // 유효한 PNG (회색조, 무작위 픽셀)
+  let t = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
+  const crc = (b) => { let c = 0xffffffff; for (const x of b) c = t[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (ty, d) => { const l = Buffer.alloc(4); l.writeUInt32BE(d.length); const td = Buffer.concat([Buffer.from(ty), d]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([l, td, c]); };
+  const ih = Buffer.alloc(13); ih.writeUInt32BE(w, 0); ih.writeUInt32BE(h, 4); ih[8] = 8;
+  const b = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ih), chunk('IDAT', zlib.deflateSync(require('crypto').randomBytes((w + 1) * h))), chunk('IEND', Buffer.alloc(0))]);
+  return 'data:image/png;base64,' + b.toString('base64');
+}
+
+function client() {
+  let cookie = '';
+  return async (p, body, method) => {
+    const r = await fetch(base + p, { method: method || (body ? 'POST' : 'GET'), headers: { 'Content-Type': 'application/json', cookie }, body: body ? JSON.stringify(body) : undefined });
+    const sc = r.headers.get('set-cookie'); if (sc) cookie = sc.split(';')[0];
+    const text = await r.text();
+    let json; try { json = JSON.parse(text); } catch { json = text; }
+    return { status: r.status, json };
+  };
+}
+
+(async () => {
+  const srv = spawn(process.execPath, [path.join(__dirname, 'server.js')], {
+    env: { ...process.env, PORT, HOST: '127.0.0.1', ADMIN_PASSWORD: 'test-admin-pw', DATA_DIR: path.join(tmp, 'data'), SEED_DIR: path.join(tmp, 'seed'), SEED_ENTRY_CODE: 'TEST23', STORE: 'json', MAIL_RELAY_URL: '' },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  await new Promise((res) => srv.stdout.on('data', (d) => { if (String(d).includes('서버 실행')) res(); }));
+  try {
+    const m = client(), other = client(), a = client();
+    // 입장
+    assert.equal((await m('/api/enter', { code: 'test23', name: '홍길동' })).status, 200, '코드는 대소문자 무관');
+    assert.equal((await other('/api/enter', { code: 'WRONG1', name: '홍길동' })).status, 401);
+    assert.equal((await other('/api/enter', { code: 'TEST23', name: '없는사람' })).status, 401);
+    assert.equal((await other('/api/enter', { code: 'TEST23', name: '이샘플' })).status, 200, '성명 공백 무시');
+    let me = (await m('/api/me')).json;
+    assert.equal(me.member.name, '홍길동'); assert.equal(me.vote, null); assert.equal(me.emailMasked, 'ho***@example.com');
+    const aid = me.agenda[0].id;
+    // 동의 전 제출 불가
+    assert.equal((await m('/api/vote', { items: [{ agendaId: aid, choice: '원안찬성' }], signature: png(60, 20) })).status, 400);
+    await m('/api/progress', { step: 'consent' });
+    // 검증
+    assert.equal((await m('/api/vote', { items: [{ agendaId: aid, choice: '수정의견', opinion: '' }], signature: png(60, 20) })).status, 400, '수정의견 내용 필수');
+    assert.equal((await m('/api/vote', { items: [{ agendaId: aid, choice: '원안찬성' }], signature: 'data:image/png;base64,AAAA' })).status, 400, '가짜 PNG 거부');
+    assert.equal((await m('/api/vote', { items: [{ agendaId: aid, choice: '원안찬성' }], signature: png(2000, 20) })).status, 400, '큰 서명 거부');
+    // 제출
+    const v1 = await m('/api/vote', { items: [{ agendaId: aid, choice: '수정의견', opinion: '<b>3명</b>으로 조정' }], signature: png(60, 20) });
+    assert.equal(v1.status, 200, JSON.stringify(v1.json)); assert.match(v1.json.vote.receiptNo, /^EX-\d{8}-0001$/);
+    assert.equal((await m('/api/vote', { items: [{ agendaId: aid, choice: '반대' }], signature: png(60, 20) })).status, 400, '중복 제출 차단');
+    me = (await m('/api/me')).json;
+    assert.equal(me.vote.receiptNo, v1.json.vote.receiptNo, '재입장 시 제출본 조회');
+    assert.equal((await m('/api/mail', {})).status, 400, '메일 미설정');
+    // 결의서 렌더: 입력값 이스케이프
+    const Form = require('./public/form.js');
+    const html = Form.page(me);
+    assert.ok(html.includes('○ &lt;b&gt;3명&lt;/b&gt;으로 조정') && !html.includes('<b>3명'));
+    // 관리자
+    assert.equal((await a('/api/admin/meetings')).status, 401);
+    assert.equal((await a('/api/admin/login', { password: 'nope' })).status, 401);
+    assert.equal((await a('/api/admin/login', { password: 'test-admin-pw' })).status, 200);
+    const mid = (await a('/api/admin/meetings')).json.meetings[0].id;
+    let st = (await a(`/api/admin/meeting/${mid}`)).json;
+    assert.equal(st.results.total, 3); assert.equal(st.results.submitted, 1); assert.equal(st.results.agenda[0].counts['수정의견'], 1);
+    assert.equal(st.roster.find((r) => r.name === '이 샘플').status, '입장');
+    assert.equal(st.meeting.entryCodeHash, undefined, '코드 해시 비노출');
+    // 무효화 → 재제출
+    assert.equal((await a(`/api/admin/vote/${v1.json.vote.id}/void`, { reason: '' })).status, 400, '사유 필수');
+    assert.equal((await a(`/api/admin/vote/${v1.json.vote.id}/void`, { reason: '위원 요청' })).status, 200);
+    const v2 = await m('/api/vote', { items: [{ agendaId: aid, choice: '원안찬성' }], signature: png(60, 20) });
+    assert.equal(v2.status, 200); assert.match(v2.json.vote.receiptNo, /-0002$/);
+    st = (await a(`/api/admin/meeting/${mid}`)).json;
+    assert.equal(st.voided.length, 1); assert.equal(st.results.agenda[0].counts['원안찬성'], 1);
+    // 제출자는 명단에서 뺄 수 없음
+    assert.equal((await a(`/api/admin/meeting/${mid}/members`, { rows: [{ org: 'x', position: 'y', name: '김예시' }] }, 'PUT')).status, 400);
+    // CSV
+    const csv = (await a(`/api/admin/meeting/${mid}/export.csv`)).json;
+    assert.ok(String(csv).includes('홍길동') && String(csv).includes('원안찬성'));
+    // 마감 후 제출 불가
+    await a(`/api/admin/meeting/${mid}`, { status: 'closed' }, 'PUT');
+    await other('/api/progress', { step: 'consent' });
+    assert.equal((await other('/api/vote', { items: [{ agendaId: aid, choice: '반대' }], signature: png(60, 20) })).status, 400);
+    // 회의 파일 가져오기 (새 코드 발급)
+    const bundle = JSON.parse(fs.readFileSync(path.join(__dirname, 'seed', 'example.meeting.json'), 'utf8'));
+    const imp = await a('/api/admin/import', bundle);
+    assert.equal(imp.status, 200); assert.match(imp.json.code, /^[A-Z2-9]{6}$/);
+    // 저장 확인 (파일)
+    const saved = JSON.parse(fs.readFileSync(path.join(tmp, 'data', 'db.json'), 'utf8'));
+    assert.equal(saved.votes.length, 2); assert.equal(saved.meetings.length, 2);
+    console.log('OK — 모든 점검 통과');
+  } finally { srv.kill(); fs.rmSync(tmp, { recursive: true, force: true }); }
+})().catch((e) => { console.error('FAIL', e); process.exitCode = 1; });

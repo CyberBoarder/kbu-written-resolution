@@ -1,0 +1,24 @@
+{
+  "committee": { "name": "OO위원회", "orgLabel": "OO대학교 OO위원회" },
+  "meeting": {
+    "title": "OO 안건 서면결의 (예시)",
+    "receiptPrefix": "EX",
+    "closesAt": "2099-12-31T23:59:59+09:00",
+    "form": {
+      "title": "OO위원회 안건 서면결의서",
+      "committeeLabel": "OO대학교 OO위원회",
+      "dateLabel": "2026.11.27.(금)",
+      "signDate": "2026년 11월 27일",
+      "intro": "위 안건에 대하여 본인은 다음과 같이 의견을 제출합니다.(해당란에 ○표 해주세요.)",
+      "agendaNote": "(※ 세부사항 심의자료 참조)"
+    }
+  },
+  "agenda": [
+    { "title": "OO 규정 개정안", "formTitle": "OO 규정\n개정안", "material": "" }
+  ],
+  "members": [
+    { "org": "총장실", "position": "총장", "name": "홍길동", "email": "hong@example.com" },
+    { "org": "기획처", "position": "처장", "name": "김예시", "email": "" },
+    { "org": "OO학부", "position": "학부장", "name": "이 샘플", "email": "sample@example.com" }
+  ]
+}

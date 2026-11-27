@@ -1,0 +1,9 @@
+data
+seed
+.env
+*.md
+*.zip
+apps-script
+node_modules
+test.js
+.git

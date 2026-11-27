@@ -1,0 +1,17 @@
+# 학교 서버 등 디스크가 있는 곳에서 실행 (STORE=json, 데이터는 볼륨에 보관)
+services:
+  written-resolution:
+    build: .
+    image: written-resolution:latest
+    container_name: written-resolution
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATA_DIR: /app/data
+    ports:
+      - "127.0.0.1:${PORT:-8080}:8080"   # 같은 서버의 Nginx 에서만 접근
+    volumes:
+      - resolution-data:/app/data
+      - ./seed:/app/seed:ro              # 처음 실행 때만 읽음 (명단·심의자료)
+volumes:
+  resolution-data:

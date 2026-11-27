@@ -1,0 +1,10 @@
+# 실데이터·비밀 — 절대 커밋하지 않음 (위원 명단, 심의자료, 서명, 비밀번호)
+data/
+seed/*
+!seed/README.md
+!seed/example.meeting.json
+.env
+*.bundle.json
+*.zip
+node_modules/
+.DS_Store
