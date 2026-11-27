@@ -26,7 +26,8 @@ async function loadMeetings(select) {
   const { meetings } = await api('/api/admin/meetings');
   const statusName = { draft: '준비', open: '진행', closed: '마감', archived: '보관' };
   $('meeting').innerHTML = meetings.map((m) => `<option value="${m.id}">#${m.id} ${esc(m.title)} [${statusName[m.status]}${m.status === 'open' && !m.open ? '·기간 외' : ''}]</option>`).join('');
-  meetingId = select || meetingId || meetings[meetings.length - 1]?.id;
+  // 기본 선택: 보관되지 않은 회의 중 가장 오래된 것(진행 중인 본 회의) → 없으면 마지막 회의
+  meetingId = select || meetingId || (meetings.find((m) => m.status !== 'archived') || meetings[meetings.length - 1])?.id;
   if (meetingId) $('meeting').value = meetingId;
   $('login').hidden = true; $('app').hidden = false;
   await refresh(true);
