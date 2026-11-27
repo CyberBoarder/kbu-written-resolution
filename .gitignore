@@ -4,7 +4,11 @@ seed/*
 !seed/README.md
 !seed/example.meeting.json
 .env
+.env.*
+!.env.example
 *.bundle.json
 *.zip
 node_modules/
 .DS_Store
+.neon
+.neon
