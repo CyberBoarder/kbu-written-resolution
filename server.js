@@ -16,8 +16,9 @@ const STORE = env.STORE || 'json';
 const DATA_DIR = path.resolve(env.DATA_DIR || path.join(__dirname, 'data'));
 const SEED_DIR = path.resolve(env.SEED_DIR || path.join(__dirname, 'seed'));
 const TRUST_PROXY = env.TRUST_PROXY === '1';           // Render / Cloudflare / Nginx 뒤에서 실제 IP·https 헤더 신뢰
-const MAIL_RELAY_URL = env.MAIL_RELAY_URL || '';
-const MAIL_RELAY_KEY = env.MAIL_RELAY_KEY || '';
+// https:// 로 시작하지 않는 값(빈칸, "none" 등)은 메일 미설정으로 본다
+const MAIL_RELAY_URL = /^https:\/\//.test(env.MAIL_RELAY_URL || '') ? env.MAIL_RELAY_URL : '';
+const MAIL_RELAY_KEY = MAIL_RELAY_URL && (env.MAIL_RELAY_KEY || '').length >= 16 ? env.MAIL_RELAY_KEY : '';
 const MAIL_SENDER_NAME = env.MAIL_SENDER_NAME || '위원회 서면결의';
 const MEMBER_MAIL_LIMIT = 3;
 const PUBLIC_DIR = path.join(__dirname, 'public');
