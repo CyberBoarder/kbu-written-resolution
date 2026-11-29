@@ -23,5 +23,3 @@ services:
         sync: false
       - key: MAIL_RELAY_KEY
         sync: false
-      - key: MAIL_SENDER_NAME
-        value: 입학정원조정위원회 서면결의

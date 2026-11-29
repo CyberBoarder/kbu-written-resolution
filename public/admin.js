@@ -56,7 +56,7 @@ async function refresh(full) {
   if (!meetingId) { $('hd-sub').textContent = '담당 회의가 없습니다.'; return; }
   S = await api(`/api/admin/meeting/${meetingId}`);
   $('hd-sub').textContent = `${S.committee.name} · ${S.meeting.title}`;
-  renderStatus(); renderResults(); renderLog();
+  renderStatus(); renderResults(); renderLog(); renderDrive();
   if (full) { renderSettings(); renderAgenda(); renderMembers(); renderPrint(); }
   $('dl-csv').href = `/api/admin/meeting/${meetingId}/export.csv`;
 }
@@ -74,11 +74,17 @@ function renderStatus() {
     <td>${m.seq}</td><td>${esc(m.org)} ${esc(m.position)}</td><td>${esc(m.name)}</td>
     <td><span class="tag ${cls[m.status] || ''}">${m.status}</span></td>
     <td>${m.vote ? esc(choicesText(m.vote)) : ''}</td>
-    <td>${m.vote ? `${esc(m.vote.receiptNo)}<br/><span class="muted">${esc(F.kst(m.vote.submittedAt))}</span>` : ''}</td>
+    <td>${m.vote ? `${esc(m.vote.receiptNo)}<br/><span class="muted">${esc(F.kst(m.vote.submittedAt))}</span>${driveTag(m.vote.id)}` : ''}</td>
     <td style="white-space:nowrap">${m.vote ? `<button data-view="${m.id}">결의서</button> <button class="sub" data-mail="${m.vote.id}" ${S.mailEnabled && m.email ? '' : 'disabled'}>메일</button> <button class="danger" data-void="${m.vote.id}">무효화</button>` : ''}</td></tr>`).join('');
   $('voided').innerHTML = S.voided.length ? `<h3>무효화된 제출 (보관)</h3><table class="list"><tr><th>성명</th><th>접수번호</th><th>의견</th><th>무효화</th><th></th></tr>${S.voided.map((v) => `<tr><td>${esc(v.name)}</td><td>${esc(v.receiptNo)}</td><td>${esc(choicesText(v))}</td><td>${esc(F.kst(v.voidedAt))}<br/><span class="muted">${esc(v.voidReason)}</span></td><td><button class="sub" data-view-void="${v.id}">결의서</button></td></tr>`).join('')}</table>` : '';
 }
 
+function driveTag(voteId) {
+  if (!S.meeting.driveFolderId) return '';
+  const d = S.drive[voteId] || {};
+  if (d.url) return `<br/><a href="${esc(d.url)}" target="_blank" rel="noopener" class="tag done">드라이브 저장됨</a>`;
+  return d.error ? `<br/><span class="tag" style="background:#fee2e2;color:#b91c1c" title="${esc(d.error)}">드라이브 저장 실패</span>` : '<br/><span class="tag mid">드라이브 저장 중</span>';
+}
 function pageFor(m, vote) {
   return F.page({ form: S.meeting.form, agenda: S.agenda, member: m, vote });
 }
@@ -126,6 +132,26 @@ function renderResults() {
 }
 
 // ---------- 출력 ----------
+function renderDrive() {
+  $('drive-box').hidden = !S.meeting.driveFolderId;
+  if (!S.meeting.driveFolderId) return;
+  const saved = S.roster.filter((m) => m.vote && (S.drive[m.vote.id] || {}).url).length, sub = S.roster.filter((m) => m.vote).length;
+  const b = S.meeting.driveBundle;
+  $('drive-info').innerHTML = `제출 ${sub}건 중 <b>${saved}건</b> 드라이브 저장됨. <a href="https://drive.google.com/drive/folders/${esc(S.meeting.driveFolderId)}" target="_blank" rel="noopener">저장 폴더 열기</a>`
+    + (b ? ` · 마지막 묶음 저장 ${esc(F.kst(b.at))} (<a href="${esc(b.pdf)}" target="_blank" rel="noopener">PDF</a>, <a href="${esc(b.csv)}" target="_blank" rel="noopener">CSV</a>)` : '')
+    + (S.driveEnabled ? '' : ' <b style="color:#b91c1c">릴레이가 설정되지 않아 저장되지 않습니다.</b>');
+}
+async function driveAction(path, btn, msgEl, okText) {
+  btn.disabled = true; $(msgEl).textContent = '처리 중입니다… (최대 1~2분)';
+  try { const r = await api(`/api/admin/meeting/${meetingId}/drive/${path}`, 'POST', {}); $(msgEl).textContent = okText(r); await refresh(false); }
+  catch (x) { $(msgEl).textContent = x.message; } finally { btn.disabled = false; }
+}
+$('drive-retry').onclick = (e) => driveAction('retry', e.target, 'drive-msg', (r) => `${r.saved}건 저장${r.failed ? `, ${r.failed}건 실패: ${r.error}` : ''}`);
+$('drive-bundle').onclick = (e) => driveAction('bundle', e.target, 'drive-msg', () => '전체 결의서 PDF와 결과 CSV를 저장했습니다.');
+$('drive-check').onclick = (e) => {
+  if (!S.meeting.driveFolderId) { $('drive-check-msg').textContent = '폴더 링크를 넣고 먼저 "저장"을 누르세요.'; return; }
+  driveAction('check', e.target, 'drive-check-msg', (r) => `연결됨: "${r.folderName}" 폴더에 저장합니다.`);
+};
 function renderPrint() {
   const wrap = $('print-preview'), inner = wrap.firstElementChild;
   const first = S.roster.find((m) => m.vote) || S.roster[0];
@@ -145,7 +171,7 @@ function renderSettings() {
   for (const el of f.elements) {
     if (!el.name) continue;
     const [a, b] = el.name.split('.');
-    const v = b ? m[a][b] : m[a];
+    const v = a === 'driveFolder' ? (m.driveFolderId ? `https://drive.google.com/drive/folders/${m.driveFolderId}` : '') : b ? m[a][b] : m[a];
     el.value = el.type === 'datetime-local' ? toLocal(v) : v ?? '';
   }
 }

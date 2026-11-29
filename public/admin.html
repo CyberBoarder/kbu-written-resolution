@@ -82,6 +82,12 @@ table.edit tr.locked input[data-k=name] { background: #f1f5f9 }
       <h2>결의서 출력</h2>
       <p class="muted">첨부 양식과 같은 A4 결의서를 위원 순서대로 출력합니다. 인쇄 창에서 "PDF로 저장"을 고르면 PDF 파일이 됩니다.</p>
       <div class="row"><button type="button" id="print-all">전체 출력 (미제출은 빈 양식)</button><button type="button" class="sub" id="print-done">제출자만 출력</button></div>
+      <div id="drive-box" hidden>
+        <h3>드라이브 저장</h3>
+        <p class="muted" id="drive-info"></p>
+        <div class="row"><button type="button" class="sub" id="drive-retry">미저장 결의서 다시 저장</button><button type="button" id="drive-bundle">마감 묶음 저장 (전체 PDF + 결과 CSV)</button></div>
+        <p class="muted" id="drive-msg"></p>
+      </div>
       <div class="rf-wrap" id="print-preview"><div></div></div>
     </section>
 
@@ -95,6 +101,13 @@ table.edit tr.locked input[data-k=name] { background: #f1f5f9 }
         <label class="field"><span>접수번호 머리글</span><input type="text" name="receiptPrefix"/></label>
         <label class="field" data-super hidden><span>담당자 (전체 관리자만 변경)</span><select name="ownerId" id="owner-select"></select></label>
       </div>
+      <h3>드라이브 자동 저장</h3>
+      <p class="muted">부서 공유 드라이브의 저장 폴더를 열어 주소창 링크를 붙여넣으세요. 그 폴더를 릴레이 계정에 <b>편집자</b>로 공유해야 합니다. 저장하면 위원이 제출할 때마다 결의서 PDF가 이 폴더의 회의별 하위 폴더에 저장됩니다.</p>
+      <div class="row" style="align-items:end">
+        <label class="field" style="flex:4;margin:0"><span>드라이브 저장 폴더 링크 (비우면 저장 안 함)</span><input type="text" name="driveFolder" placeholder="https://drive.google.com/drive/folders/..."/></label>
+        <button type="button" class="sub" id="drive-check" style="flex:none">연결 확인</button>
+      </div>
+      <p class="muted" id="drive-check-msg"></p>
       <h3>서면결의서 양식 문구</h3>
       <div class="grid2">
         <label class="field"><span>제목</span><input type="text" name="form.title"/></label>

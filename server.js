@@ -17,9 +17,10 @@ const DATA_DIR = path.resolve(env.DATA_DIR || path.join(__dirname, 'data'));
 const SEED_DIR = path.resolve(env.SEED_DIR || path.join(__dirname, 'seed'));
 const TRUST_PROXY = env.TRUST_PROXY === '1';           // Render / Cloudflare / Nginx 뒤에서 실제 IP·https 헤더 신뢰
 // https:// 로 시작하지 않는 값(빈칸, "none" 등)은 메일 미설정으로 본다
-const MAIL_RELAY_URL = /^https:\/\//.test(env.MAIL_RELAY_URL || '') ? env.MAIL_RELAY_URL : '';
+// 릴레이(Apps Script 웹 앱): https URL(로컬 시험은 http://localhost)과 16자 이상 키가 있을 때만 사용. 빈칸·"none" 은 미설정
+const MAIL_RELAY_URL = /^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)[:/])/.test(env.MAIL_RELAY_URL || '') ? env.MAIL_RELAY_URL : '';
 const MAIL_RELAY_KEY = MAIL_RELAY_URL && (env.MAIL_RELAY_KEY || '').length >= 16 ? env.MAIL_RELAY_KEY : '';
-const MAIL_SENDER_NAME = env.MAIL_SENDER_NAME || '위원회 서면결의';
+const MAIL_NO_REPLY = env.MAIL_NO_REPLY !== '0';   // 기본: Workspace no-reply 주소로 발송 (릴레이 계정 숨김)
 const MEMBER_MAIL_LIMIT = 3;
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const MATERIAL_TYPES = ['.pdf', '.html', '.png', '.jpg', '.jpeg'];
@@ -170,30 +171,74 @@ function submitVote(meeting, member, body, req) {
   return vote;
 }
 
-// ---------- 메일 (Apps Script MailRelay.gs 경유) ----------
+// ---------- 릴레이 (Apps Script MailRelay.gs): 메일 · 드라이브 저장 ----------
+const relayOn = () => !!(MAIL_RELAY_URL && MAIL_RELAY_KEY);
+async function relay(body) {
+  if (!relayOn()) throw new Error('릴레이(메일·드라이브)가 설정되지 않았습니다.');
+  const r = await fetch(MAIL_RELAY_URL, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, redirect: 'follow', signal: AbortSignal.timeout(90000),
+    body: JSON.stringify({ key: MAIL_RELAY_KEY, ...body }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!j.ok) throw new Error(j.error || `HTTP ${r.status}`);
+  return j;
+}
+const ownerOf = (m) => (m.ownerId ? db.managers.find((x) => x.id === m.ownerId) : null);
+const safeFile = (s) => String(s).replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 150);
+
 async function sendResolutionMail(vote, by) {
   const meeting = byId('meetings', vote.meetingId), member = byId('members', vote.memberId);
-  if (!MAIL_RELAY_URL || !MAIL_RELAY_KEY) throw err('메일 발송이 아직 설정되지 않았습니다. 인쇄/PDF 저장을 이용해 주세요.');
+  if (!relayOn()) throw err('메일 발송이 아직 설정되지 않았습니다. 인쇄/PDF 저장을 이용해 주세요.');
   if (!member.email) throw err('등록된 이메일이 없습니다. 담당자에게 문의하세요.');
+  const committee = byId('committees', meeting.committeeId), owner = ownerOf(meeting);
   const title = `${meeting.form.title} - ${member.name}`;
   const html = Form.documentHtml([Form.page(formData(meeting, member, vote))], title);
   const bodyHtml = `<p>${Form.esc(member.name)} 위원님, 제출하신 서면결의서를 보내드립니다.</p>`
     + `<p>접수번호 <b>${vote.receiptNo}</b> · 접수 ${Form.kst(vote.submittedAt)} KST · 확인코드 ${vote.confirmCode}</p>`
-    + '<p>첨부 PDF를 확인해 주세요. 이 메일은 발신 전용입니다.</p>';
+    + `<p>첨부 PDF를 확인해 주세요.${owner && owner.email ? ' 문의는 이 메일에 회신하시면 담당자에게 전달됩니다.' : ' 이 메일은 발신 전용입니다.'}</p>`;
   let result = 'ok';
   try {
-    const r = await fetch(MAIL_RELAY_URL, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, redirect: 'follow', signal: AbortSignal.timeout(60000),
-      body: JSON.stringify({ key: MAIL_RELAY_KEY, to: member.email, subject: `[서면결의] ${title}`, body: bodyHtml, html, filename: `${title}.pdf`, senderName: MAIL_SENDER_NAME }),
+    await relay({
+      action: 'mail', to: member.email, subject: `[서면결의] ${title}`, body: bodyHtml, html, filename: `${safeFile(title)}.pdf`,
+      senderName: `${committee.name} 서면결의${owner ? ` (담당 ${owner.name})` : ''}`,
+      replyTo: owner && owner.email ? owner.email : '', noReply: MAIL_NO_REPLY,
     });
-    const j = await r.json().catch(() => ({}));
-    if (!j.ok) throw new Error(j.error || `HTTP ${r.status}`);
   } catch (e) { result = `실패: ${e.message}`; }
   db.mail_log.push({ voteId: vote.id, meetingId: meeting.id, memberId: member.id, to: maskEmail(member.email), by, sentAt: now(), result });
   await store.save();
   if (result !== 'ok') throw err('메일 발송에 실패했습니다. 잠시 후 다시 시도하거나 담당자에게 문의하세요.', 502);
   return maskEmail(member.email);
 }
+
+// ---------- 드라이브 자동 저장 (회의 설정의 저장 폴더 → 회의별 하위 폴더) ----------
+const driveSub = (m) => safeFile(`${m.title} (#${m.id})`);
+function parseFolderId(v) {
+  const s = String(v || '').trim();
+  if (!s) return null;
+  const m = s.match(/\/folders\/([\w-]{10,})/) || s.match(/[?&]id=([\w-]{10,})/) || s.match(/^([\w-]{10,})$/);
+  if (!m) throw err('드라이브 폴더 링크 형식이 올바르지 않습니다. 폴더를 열고 주소창의 링크를 붙여넣으세요.');
+  return m[1];
+}
+// 위원 제출 1건 → PDF 저장. 실패해도 제출은 그대로이고, 관리자 화면에서 다시 저장할 수 있다.
+async function driveSaveVote(v) {
+  const m = byId('meetings', v.meetingId);
+  if (!m.driveFolderId || !relayOn() || v.voidedAt || (v.drive && v.drive.fileId)) return;
+  const member = byId('members', v.memberId);
+  const mm = db.meeting_members.find((x) => x.meetingId === m.id && x.memberId === member.id);
+  const name = `${safeFile(`${String(mm ? mm.seq : 0).padStart(2, '0')}_${member.org}_${member.name}_${v.receiptNo}`)}.pdf`;
+  try {
+    const r = await relay({ action: 'save', folderId: m.driveFolderId, subfolder: driveSub(m), filename: name, html: Form.documentHtml([Form.page(formData(m, member, v))], name) });
+    v.drive = { fileId: r.fileId, url: r.url, name, at: now() }; v.driveError = '';
+  } catch (e) { v.driveError = e.message; }
+  await store.save();
+}
+async function driveMarkVoid(v) {
+  if (!v.drive || !v.drive.fileId || !relayOn()) return;
+  try { await relay({ action: 'rename', fileId: v.drive.fileId, name: `[무효] ${v.drive.name}` }); v.drive.name = `[무효] ${v.drive.name}`; }
+  catch (e) { v.driveError = `무효 표시 실패: ${e.message}`; }
+  await store.save();
+}
+const later = (p) => p.catch((e) => console.error('[drive]', e.message));
 
 // ---------- 집계 ----------
 function results(meeting) {
@@ -243,7 +288,9 @@ function adminState(meeting) {
     }),
     voided: db.votes.filter((v) => v.meetingId === meeting.id && v.voidedAt).map((v) => ({ ...publicVote(v), name: byId('members', v.memberId).name })),
     mail: db.mail_log.filter((m) => m.meetingId === meeting.id),
-    mailEnabled: !!(MAIL_RELAY_URL && MAIL_RELAY_KEY),
+    mailEnabled: relayOn(),
+    driveEnabled: relayOn(),
+    drive: Object.fromEntries(db.votes.filter((v) => v.meetingId === meeting.id).map((v) => [v.id, { url: v.drive ? v.drive.url : '', name: v.drive ? v.drive.name : '', error: v.driveError || '' }])),
     results: results(meeting),
   };
 }
@@ -345,7 +392,7 @@ async function handle(req, res) {
         committee: byId('committees', meeting.committeeId).name,
         ...formData(meeting, member, v),
         materials: agendaOf(meeting.id).filter((a) => a.material).map((a) => ({ id: a.id, title: a.title, type: path.extname(a.material).slice(1) })),
-        emailMasked: maskEmail(member.email), mailEnabled: !!(MAIL_RELAY_URL && MAIL_RELAY_KEY && member.email),
+        emailMasked: maskEmail(member.email), mailEnabled: relayOn() && !!member.email,
         mailLeft: v ? MEMBER_MAIL_LIMIT - db.mail_log.filter((m) => m.voteId === v.id && m.by === 'member').length : 0,
         consented: !!mm.consentAt, viewed: !!mm.viewedAt,
       });
@@ -376,6 +423,7 @@ async function handle(req, res) {
         db.votes = db.votes.filter((x) => x !== v); console.error(e);
         return send(res, 503, { error: '저장 중 오류가 발생했습니다. 잠시 후 다시 제출해 주세요.' });
       }
+      later(driveSaveVote(v));                               // 응답 후 드라이브 저장 (실패해도 제출 유지)
       return send(res, 200, { ok: true, vote: publicVote(v) });
     }
     if (p === '/api/mail' && req.method === 'POST') {
@@ -501,7 +549,7 @@ async function handle(req, res) {
     audit(actor, m.id, src ? '회의 복제' : '회의 생성', src ? `원본 #${src.id}` : '', ip); await store.save();
     return send(res, 200, { id: m.id, code });
   }
-  const mt = p.match(/^\/api\/admin\/meeting\/(\d+)(\/[a-z.]+)?$/);
+  const mt = p.match(/^\/api\/admin\/meeting\/(\d+)(\/[a-z./]+)?$/);
   if (mt) {
     const meeting = byId('meetings', mt[1]);
     if (!canSee(meeting)) return send(res, 404, { error: '회의가 없습니다.' });
@@ -514,6 +562,7 @@ async function handle(req, res) {
       for (const k of ['opensAt', 'closesAt']) if (k in b) { const d = b[k] ? new Date(b[k]) : null; if (d && isNaN(d)) return send(res, 400, { error: '날짜 형식이 올바르지 않습니다.' }); meeting[k] = d ? d.toISOString() : null; }
       if (b.receiptPrefix) meeting.receiptPrefix = str(b.receiptPrefix, 10).replace(/[^A-Za-z0-9]/g, '') || meeting.receiptPrefix;
       if (b.form) for (const k of ['title', 'committeeLabel', 'dateLabel', 'signDate', 'intro', 'agendaNote']) if (k in b.form) meeting.form[k] = str(b.form[k], 300);
+      if ('driveFolder' in b) meeting.driveFolderId = parseFolderId(b.driveFolder);
       if (isSuper && 'ownerId' in b) {                   // 담당자 배정은 전체 관리자만
         const oid = b.ownerId ? Number(b.ownerId) : null;
         if (oid && !db.managers.some((x) => x.id === oid)) return send(res, 400, { error: '담당자가 없습니다.' });
@@ -553,6 +602,34 @@ async function handle(req, res) {
       res.writeHead(200, { ...SEC_HEADERS, 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="result.csv"; filename*=UTF-8''${encodeURIComponent(`${meeting.title}_결과.csv`)}` });
       return res.end(csv(meeting));
     }
+    if (sub.startsWith('/drive/') && req.method === 'POST') {
+      if (!relayOn()) return send(res, 400, { error: '릴레이(Apps Script)가 설정되지 않았습니다.' });
+      if (!meeting.driveFolderId) return send(res, 400, { error: '회의 설정에서 드라이브 저장 폴더를 먼저 저장하세요.' });
+      const base = { folderId: meeting.driveFolderId, subfolder: driveSub(meeting) };
+      if (sub === '/drive/check') {
+        try { const r = await relay({ action: 'check', ...base }); return send(res, 200, { ok: true, folderName: r.folderName, url: r.url }); }
+        catch (e) { return send(res, 400, { error: `폴더에 저장할 수 없습니다: ${e.message} — 이 폴더를 릴레이 계정에 편집자로 공유했는지 확인하세요.` }); }
+      }
+      if (sub === '/drive/retry') {                     // 아직 저장 안 된(또는 실패한) 제출을 다시 저장
+        const todo = db.votes.filter((v) => v.meetingId === meeting.id && !v.voidedAt && !(v.drive && v.drive.fileId));
+        for (const v of todo) await driveSaveVote(v);
+        const failed = todo.filter((v) => !(v.drive && v.drive.fileId));
+        audit(actor, meeting.id, '드라이브 재저장', `${todo.length - failed.length}/${todo.length}건`, ip); await store.save();
+        return send(res, 200, { saved: todo.length - failed.length, failed: failed.length, error: failed[0] ? failed[0].driveError : '' });
+      }
+      if (sub === '/drive/bundle') {                    // 마감 묶음: 전체 결의서 PDF(미제출은 빈 양식) + 결과 CSV
+        const stamp = Form.kst(now()).slice(0, 16).replace(/[-: ]/g, '').replace(/^(\d{8})/, '$1_');
+        const pages = rosterOf(meeting.id).map(({ member }) => Form.page(formData(meeting, member, activeVote(meeting.id, member.id))));
+        const pdfName = `${safeFile(meeting.form.title)}_전체_${stamp}.pdf`, csvName = `${safeFile(meeting.title)}_결과_${stamp}.csv`;
+        try {
+          const a = await relay({ action: 'save', ...base, filename: pdfName, html: Form.documentHtml(pages, pdfName) });
+          const c = await relay({ action: 'save', ...base, filename: csvName, text: csv(meeting), mimeType: 'text/csv' });
+          meeting.driveBundle = { at: now(), pdf: a.url, csv: c.url };
+          audit(actor, meeting.id, '드라이브 묶음 저장', `${pdfName}, ${csvName}`, ip); await store.save();
+          return send(res, 200, { ok: true, ...meeting.driveBundle });
+        } catch (e) { return send(res, 400, { error: `묶음 저장 실패: ${e.message}` }); }
+      }
+    }
     if (sub === '/audit' && req.method === 'GET') {
       return send(res, 200, { log: db.audit_log.filter((l) => l.meetingId === meeting.id || (isSuper && !l.meetingId)).slice(-1000).reverse() });
     }
@@ -588,6 +665,7 @@ async function handle(req, res) {
       if (v.voidedAt) return send(res, 400, { error: '이미 무효화된 제출입니다.' });
       v.voidedAt = now(); v.voidReason = reason;
       audit(actor, v.meetingId, '제출 무효화', `${byId('members', v.memberId).name} ${v.receiptNo}: ${reason}`, ip); await store.save();
+      later(driveMarkVoid(v));
       return send(res, 200, { ok: true });
     }
     const to = await sendResolutionMail(v, 'admin');

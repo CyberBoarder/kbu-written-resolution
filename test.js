@@ -34,9 +34,23 @@ function client() {
   };
 }
 
+// 가짜 릴레이(Apps Script 대역): 받은 요청을 기록하고 action 별로 응답
+const relayCalls = [];
+const relaySrv = require('http').createServer((req, res) => {
+  let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => {
+    const j = JSON.parse(b); relayCalls.push(j);
+    const out = j.key !== 'relay-test-key-1234567' ? { ok: false, error: 'unauthorized' }
+      : j.action === 'save' ? { ok: true, fileId: `f${relayCalls.length}`, url: `https://drive.test/f${relayCalls.length}` }
+        : j.action === 'check' ? { ok: true, folderName: j.subfolder, url: 'https://drive.test/folder' } : { ok: true };
+    res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(out));
+  });
+});
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 (async () => {
+  await new Promise((r) => relaySrv.listen(0, '127.0.0.1', r));
   const srv = spawn(process.execPath, [path.join(__dirname, 'server.js')], {
-    env: { ...process.env, PORT, HOST: '127.0.0.1', ADMIN_PASSWORD: 'test-admin-pw', DATA_DIR: path.join(tmp, 'data'), SEED_DIR: path.join(tmp, 'seed'), SEED_ENTRY_CODE: 'TEST23', STORE: 'json', MAIL_RELAY_URL: '' },
+    env: { ...process.env, PORT, HOST: '127.0.0.1', ADMIN_PASSWORD: 'test-admin-pw', DATA_DIR: path.join(tmp, 'data'), SEED_DIR: path.join(tmp, 'seed'), SEED_ENTRY_CODE: 'TEST23', STORE: 'json', MAIL_RELAY_URL: `http://127.0.0.1:${relaySrv.address().port}/exec`, MAIL_RELAY_KEY: 'relay-test-key-1234567' },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   await new Promise((res) => srv.stdout.on('data', (d) => { if (String(d).includes('서버 실행')) res(); }));
@@ -63,7 +77,10 @@ function client() {
     assert.equal((await m('/api/vote', { items: [{ agendaId: aid, choice: '반대' }], signature: png(60, 20) })).status, 400, '중복 제출 차단');
     me = (await m('/api/me')).json;
     assert.equal(me.vote.receiptNo, v1.json.vote.receiptNo, '재입장 시 제출본 조회');
-    assert.equal((await m('/api/mail', {})).status, 400, '메일 미설정');
+    assert.equal((await m('/api/mail', {})).status, 200, '메일 발송');
+    let mail = relayCalls.filter((c) => c.action === 'mail').pop();
+    assert.equal(mail.to, 'hong@example.com'); assert.equal(mail.noReply, true); assert.equal(mail.replyTo, '', '담당자 없으면 회신 주소 없음');
+    assert.ok(mail.html.includes('rf-page') && mail.senderName.startsWith('OO위원회 서면결의'));
     // 결의서 렌더: 입력값 이스케이프
     const Form = require('./public/form.js');
     const html = Form.page(me);
@@ -77,11 +94,28 @@ function client() {
     assert.equal(st.results.total, 3); assert.equal(st.results.submitted, 1); assert.equal(st.results.agenda[0].counts['수정의견'], 1);
     assert.equal(st.roster.find((r) => r.name === '이 샘플').status, '입장');
     assert.equal(st.meeting.entryCodeHash, undefined, '코드 해시 비노출');
+    // 드라이브: 폴더 설정 → 연결 확인 → 기존 제출 저장
+    assert.equal((await a(`/api/admin/meeting/${mid}`, { driveFolder: 'not a link' }, 'PUT')).status, 400, '잘못된 폴더 링크');
+    assert.equal((await a(`/api/admin/meeting/${mid}`, { driveFolder: 'https://drive.google.com/drive/folders/1AbCdEfGhIjK_lmn?usp=sharing' }, 'PUT')).json.meeting.driveFolderId, '1AbCdEfGhIjK_lmn');
+    assert.equal((await a(`/api/admin/meeting/${mid}/drive/check`, {})).json.ok, true);
+    const rt = (await a(`/api/admin/meeting/${mid}/drive/retry`, {})).json;
+    assert.equal(rt.saved, 1);
+    const saved1 = relayCalls.filter((c) => c.action === 'save').pop();
+    assert.equal(saved1.folderId, '1AbCdEfGhIjK_lmn'); assert.match(saved1.filename, /^01_총장실_홍길동_EX-\d{8}-0001\.pdf$/); assert.ok(saved1.subfolder.includes('(#'));
+    assert.ok((await a(`/api/admin/meeting/${mid}`)).json.drive[v1.json.vote.id].url.startsWith('https://drive.test/'));
     // 무효화 → 재제출
     assert.equal((await a(`/api/admin/vote/${v1.json.vote.id}/void`, { reason: '' })).status, 400, '사유 필수');
     assert.equal((await a(`/api/admin/vote/${v1.json.vote.id}/void`, { reason: '위원 요청' })).status, 200);
     const v2 = await m('/api/vote', { items: [{ agendaId: aid, choice: '원안찬성' }], signature: png(60, 20) });
     assert.equal(v2.status, 200); assert.match(v2.json.vote.receiptNo, /-0002$/);
+    await sleep(300);
+    assert.ok(relayCalls.some((c) => c.action === 'rename' && c.name.startsWith('[무효] 01_총장실_홍길동')), '무효화 시 파일 이름에 [무효]');
+    assert.ok((await a(`/api/admin/meeting/${mid}`)).json.drive[v2.json.vote.id].url, '재제출은 자동 저장');
+    const bundleBefore = relayCalls.length;
+    assert.equal((await a(`/api/admin/meeting/${mid}/drive/bundle`, {})).json.ok, true);
+    const bcalls = relayCalls.slice(bundleBefore);
+    assert.equal(bcalls.length, 2); assert.equal((bcalls[0].html.match(/class="rf-page"/g) || []).length, 3, '전체 PDF = 위원 수 장');
+    assert.equal(bcalls[1].mimeType, 'text/csv'); assert.ok(bcalls[1].text.includes('홍길동'));
     st = (await a(`/api/admin/meeting/${mid}`)).json;
     assert.equal(st.voided.length, 1); assert.equal(st.results.agenda[0].counts['원안찬성'], 1);
     // 제출자는 명단에서 뺄 수 없음
@@ -122,6 +156,10 @@ function client() {
     assert.equal((await a(`/api/admin/meeting/${mid}`, { ownerId: mgrId }, 'PUT')).json.meeting.ownerName, '김담당');
     mine = (await k('/api/admin/meetings')).json.meetings;
     assert.equal(mine.length, 2);
+    await a(`/api/admin/vote/${v2.json.vote.id}/mail`, {});
+    mail = relayCalls.filter((c) => c.action === 'mail').pop();
+    assert.equal(mail.replyTo, 'kim@example.com', '회신은 회의 담당자에게'); assert.ok(mail.senderName.includes('담당 김담당'));
+    assert.equal((await k(`/api/admin/meeting/${mid}/drive/check`, {})).status, 200, '담당자도 본인 회의 드라이브 사용');
     assert.equal((await k(`/api/admin/meeting/${mid}`)).json.results.total, 3);
     assert.equal((await a(`/api/admin/managers/${mgrId}`, undefined, 'DELETE')).status, 400, '담당 회의 있으면 삭제 불가');
     // 비밀번호 변경·재설정·사용중지
@@ -138,5 +176,5 @@ function client() {
     const saved = JSON.parse(fs.readFileSync(path.join(tmp, 'data', 'db.json'), 'utf8'));
     assert.equal(saved.votes.length, 2); assert.equal(saved.meetings.length, 3);
     console.log('OK — 모든 점검 통과');
-  } finally { srv.kill(); fs.rmSync(tmp, { recursive: true, force: true }); }
+  } finally { srv.kill(); relaySrv.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
 })().catch((e) => { console.error('FAIL', e); process.exitCode = 1; });
