@@ -5,7 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const TABLES = ['committees', 'meetings', 'agenda_items', 'members', 'meeting_members', 'votes', 'mail_log', 'audit_log'];
+const TABLES = ['managers', 'committees', 'meetings', 'agenda_items', 'members', 'meeting_members', 'votes', 'mail_log', 'audit_log'];
 const blank = () => Object.assign(Object.fromEntries(TABLES.map((t) => [t, []])), { seq: {} });
 const safeName = (n) => path.basename(String(n)).replace(/[^\w.-]/g, '_');
 

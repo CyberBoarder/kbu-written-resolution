@@ -42,6 +42,10 @@ const newCode = () => Array.from(crypto.randomBytes(6), (b) => CODE_CHARS[b % CO
 const nextId = (t) => (db.seq[t] = (db.seq[t] || 0) + 1);
 const byId = (table, id) => db[table].find((r) => r.id === Number(id));
 const err = (msg, code = 400) => Object.assign(new Error(msg), { code });
+// 담당자 비밀번호: scrypt + 개별 salt
+const hashPw = (pw, salt = crypto.randomBytes(16).toString('hex')) => ({ salt, hash: crypto.scryptSync(String(pw), salt, 32).toString('hex') });
+const checkPw = (pw, m) => !!m.hash && safeEq(crypto.scryptSync(String(pw), m.salt, 32).toString('hex'), m.hash);
+const newPassword = () => crypto.randomBytes(9).toString('base64url');   // 12자
 
 function audit(actor, meetingId, action, detail, ip) {
   db.audit_log.push({ at: now(), actor, meetingId: meetingId || null, action, detail: detail || '', ip: ip || '' });
@@ -49,7 +53,7 @@ function audit(actor, meetingId, action, detail, ip) {
 
 // ---------- 회의 가져오기 (로컬 seed/meeting.json 과 관리자 화면 업로드 공용) ----------
 // bundle: { committee:{name,orgLabel}, meeting:{title,receiptPrefix,opensAt,closesAt,form}, agenda:[{title,formTitle,material,materialData(base64)}], members:[{org,position,name,email}] }
-async function importMeeting(b, code) {
+async function importMeeting(b, code, owner = { id: null, actor: 'system' }) {
   if (!b || !b.committee || !b.meeting || !Array.isArray(b.agenda) || !b.agenda.length || !Array.isArray(b.members)) throw err('회의 파일 형식이 올바르지 않습니다.');
   let committee = db.committees.find((c) => c.name === str(b.committee.name, 60));
   if (!committee) { committee = { id: nextId('committees'), name: str(b.committee.name, 60), orgLabel: str(b.committee.orgLabel, 100) }; db.committees.push(committee); }
@@ -57,7 +61,7 @@ async function importMeeting(b, code) {
   const meeting = {
     id: nextId('meetings'), committeeId: committee.id, title: str(b.meeting.title, 120), status: 'open',
     opensAt: b.meeting.opensAt || null, closesAt: b.meeting.closesAt || null, receiptPrefix: str(b.meeting.receiptPrefix, 10) || 'RES',
-    entryCodeHash: sha256(code), form: b.meeting.form, createdAt: now(),
+    entryCodeHash: sha256(code), form: b.meeting.form, ownerId: owner.id, createdAt: now(),
   };
   db.meetings.push(meeting);
   for (const [i, a] of b.agenda.entries()) {
@@ -70,7 +74,7 @@ async function importMeeting(b, code) {
     db.agenda_items.push(item);
   }
   setRoster(meeting, b.members);
-  audit('admin', meeting.id, '회의 가져오기', `안건 ${b.agenda.length}건, 위원 ${b.members.length}명`);
+  audit(owner.actor, meeting.id, '회의 가져오기', `안건 ${b.agenda.length}건, 위원 ${b.members.length}명`);
   await store.save();
   return { meeting, code };
 }
@@ -226,9 +230,10 @@ function csv(meeting) {
   return '﻿' + lines.map((l) => l.map(esc).join(',')).join('\r\n');
 }
 
+const ownerName = (m) => (m.ownerId ? (db.managers.find((x) => x.id === m.ownerId) || {}).name || '' : '');
 function adminState(meeting) {
   return {
-    meeting: { ...meeting, entryCodeHash: undefined, open: isOpen(meeting) },
+    meeting: { ...meeting, entryCodeHash: undefined, open: isOpen(meeting), ownerName: ownerName(meeting) },
     committee: byId('committees', meeting.committeeId),
     agenda: agendaOf(meeting.id),
     roster: rosterOf(meeting.id).map(({ mm, member }) => {
@@ -253,6 +258,8 @@ function newSession(res, req, data) {
   const secure = (TRUST_PROXY && req.headers['x-forwarded-proto'] === 'https') || req.socket.encrypted ? '; Secure' : '';
   res.setHeader('Set-Cookie', `${name}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MS / 1000}${secure}`);
 }
+const actorOf = (sess) => (sess.role === 'manager' ? `담당자:${(db.managers.find((x) => x.id === sess.managerId) || {}).loginId || sess.managerId}` : 'admin');
+function dropSessions(managerId, keepToken) { for (const [k, s] of sessions) if (s.managerId === managerId && k !== keepToken) sessions.delete(k); }
 function getSession(req, kind) {
   const name = kind === 'admin' ? 'asid' : 'sid';
   const m = (req.headers.cookie || '').match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`));
@@ -382,42 +389,122 @@ async function handle(req, res) {
   }
 
   // ----- 관리자 -----
+  // 권한: 전체 관리자(아이디 admin, 비밀번호 = ADMIN_PASSWORD) → 모든 회의·담당자 관리·전체 백업
+  //       담당자(전체 관리자가 만든 계정) → 본인이 만들었거나 배정받은 회의만
   if (p === '/api/admin/login' && req.method === 'POST') {
     const t = throttle(req, 'admin');
     const b = await readBody(req);
-    if (!safeEq(b.password || '', ADMIN_PASSWORD)) { t.fail(); audit('admin', null, '관리자 로그인 실패', '', ip); await store.save(); return send(res, 401, { error: '비밀번호를 확인하세요.' }); }
-    t.ok(); audit('admin', null, '관리자 로그인', '', ip); await store.save();
-    newSession(res, req, { kind: 'admin' });
+    const loginId = str(b.loginId, 40).toLowerCase();
+    let sess = null;
+    if (loginId === 'admin') { if (safeEq(b.password || '', ADMIN_PASSWORD)) sess = { kind: 'admin', role: 'super', managerId: null }; }
+    else {
+      const m = db.managers.find((x) => x.loginId === loginId && x.active);
+      if (m && checkPw(b.password || '', m)) sess = { kind: 'admin', role: 'manager', managerId: m.id };
+    }
+    if (!sess) { t.fail(); audit(loginId || '?', null, '관리자 로그인 실패', '', ip); await store.save(); return send(res, 401, { error: '아이디 또는 비밀번호를 확인하세요.' }); }
+    t.ok(); audit(actorOf(sess), null, '관리자 로그인', '', ip); await store.save();
+    newSession(res, req, sess);
     return send(res, 200, { ok: true });
   }
   const admin = getSession(req, 'admin');
-  if (!admin) return send(res, 401, { error: '관리자 로그인이 필요합니다.' });
+  const me = admin && admin.role === 'manager' ? db.managers.find((x) => x.id === admin.managerId && x.active) : null;
+  if (!admin || (admin.role === 'manager' && !me)) return send(res, 401, { error: '관리자 로그인이 필요합니다.' });
+  const isSuper = admin.role === 'super';
+  const actor = actorOf(admin);
+  const canSee = (m) => !!m && (isSuper || m.ownerId === admin.managerId);
   if (p === '/api/admin/logout' && req.method === 'POST') { sessions.delete(admin.token); res.setHeader('Set-Cookie', 'asid=; Path=/; Max-Age=0'); return send(res, 200, { ok: true }); }
+  if (p === '/api/admin/me' && req.method === 'GET') return send(res, 200, { role: admin.role, name: isSuper ? '전체 관리자' : me.name, loginId: isSuper ? 'admin' : me.loginId });
+  if (p === '/api/admin/password' && req.method === 'POST') {          // 담당자 본인 비밀번호 변경
+    if (isSuper) return send(res, 400, { error: '전체 관리자 비밀번호는 서버 환경변수(ADMIN_PASSWORD)에서 바꿉니다.' });
+    const b = await readBody(req);
+    if (!checkPw(b.current || '', me)) return send(res, 400, { error: '현재 비밀번호가 맞지 않습니다.' });
+    if (String(b.next || '').length < 10) return send(res, 400, { error: '새 비밀번호는 10자 이상이어야 합니다.' });
+    Object.assign(me, hashPw(b.next));
+    dropSessions(me.id, admin.token);
+    audit(actor, null, '비밀번호 변경', '', ip); await store.save();
+    return send(res, 200, { ok: true });
+  }
+
+  // ----- 담당자 계정 관리 (전체 관리자만) -----
+  if (p.startsWith('/api/admin/managers')) {
+    if (!isSuper) return send(res, 403, { error: '전체 관리자만 할 수 있습니다.' });
+    const view = (m) => ({ id: m.id, loginId: m.loginId, name: m.name, email: m.email, active: m.active, createdAt: m.createdAt, meetings: db.meetings.filter((x) => x.ownerId === m.id).length });
+    if (p === '/api/admin/managers' && req.method === 'GET') return send(res, 200, { managers: db.managers.map(view) });
+    if (p === '/api/admin/managers' && req.method === 'POST') {
+      const b = await readBody(req);
+      const loginId = str(b.loginId, 30).toLowerCase(), name = str(b.name, 40), email = str(b.email, 120).toLowerCase();
+      if (!/^[a-z0-9._-]{3,30}$/.test(loginId) || loginId === 'admin') return send(res, 400, { error: '아이디는 영문 소문자·숫자·._- 3~30자이며 admin 은 쓸 수 없습니다.' });
+      if (db.managers.some((x) => x.loginId === loginId)) return send(res, 400, { error: '이미 있는 아이디입니다.' });
+      if (!name) return send(res, 400, { error: '이름을 입력하세요.' });
+      if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return send(res, 400, { error: '이메일 형식이 올바르지 않습니다.' });
+      const password = newPassword();
+      const m = { id: nextId('managers'), loginId, name, email, active: true, createdAt: now(), ...hashPw(password) };
+      db.managers.push(m);
+      audit(actor, null, '담당자 추가', `${name}(${loginId})`, ip); await store.save();
+      return send(res, 200, { manager: view(m), password });
+    }
+    const mm = p.match(/^\/api\/admin\/managers\/(\d+)(\/reset)?$/);
+    const m = mm && db.managers.find((x) => x.id === Number(mm[1]));
+    if (!m) return send(res, 404, { error: '담당자가 없습니다.' });
+    if (mm[2] && req.method === 'POST') {
+      const password = newPassword();
+      Object.assign(m, hashPw(password)); dropSessions(m.id);
+      audit(actor, null, '담당자 비밀번호 재설정', `${m.name}(${m.loginId})`, ip); await store.save();
+      return send(res, 200, { password });
+    }
+    if (!mm[2] && req.method === 'PUT') {
+      const b = await readBody(req);
+      if ('name' in b) m.name = str(b.name, 40) || m.name;
+      if ('email' in b) m.email = str(b.email, 120).toLowerCase();
+      if ('active' in b) { m.active = !!b.active; if (!m.active) dropSessions(m.id); }
+      audit(actor, null, '담당자 변경', `${m.name}(${m.loginId}) ${m.active ? '사용' : '사용중지'}`, ip); await store.save();
+      return send(res, 200, { manager: view(m) });
+    }
+    if (!mm[2] && req.method === 'DELETE') {
+      if (db.meetings.some((x) => x.ownerId === m.id)) return send(res, 400, { error: '담당 회의가 있습니다. 회의 설정에서 다른 담당자에게 넘긴 뒤 삭제하세요.' });
+      db.managers = db.managers.filter((x) => x !== m); dropSessions(m.id);
+      audit(actor, null, '담당자 삭제', `${m.name}(${m.loginId})`, ip); await store.save();
+      return send(res, 200, { ok: true });
+    }
+    return send(res, 404, { error: 'not found' });
+  }
 
   if (p === '/api/admin/meetings' && req.method === 'GET') {
-    return send(res, 200, { meetings: db.meetings.map((m) => ({ id: m.id, title: m.title, status: m.status, open: isOpen(m), closesAt: m.closesAt })) });
+    return send(res, 200, { meetings: db.meetings.filter(canSee).map((m) => ({ id: m.id, title: m.title, status: m.status, open: isOpen(m), closesAt: m.closesAt, ownerName: ownerName(m) })) });
   }
-  if (p === '/api/admin/import' && req.method === 'POST') {          // 회의 파일(scripts/make-bundle.js 결과) 업로드
+  if (p === '/api/admin/import' && req.method === 'POST') {          // 회의 파일(scripts/make-bundle.js 결과) 업로드 → 올린 사람이 담당
     const b = await readBody(req, 30e6);
-    const { meeting, code } = await importMeeting(b);
+    const { meeting, code } = await importMeeting(b, '', { id: admin.managerId, actor });
     return send(res, 200, { id: meeting.id, code });
   }
-  if (p === '/api/admin/meetings' && req.method === 'POST') {        // 기존 회의를 복제해 새 서면결의 (양식·명단 복사, 안건은 새로)
+  if (p === '/api/admin/meetings' && req.method === 'POST') {        // 새 서면결의: 빈 회의 또는 내 회의 복제(양식·명단 복사, 안건은 새로)
     const b = await readBody(req);
-    const src = byId('meetings', b.copyFrom);
-    if (!src) return send(res, 400, { error: '복제할 회의를 고르세요.' });
+    const src = b.copyFrom ? byId('meetings', b.copyFrom) : null;
+    if (b.copyFrom && !canSee(src)) return send(res, 400, { error: '복제할 회의를 고르세요.' });
+    let committee = src ? byId('committees', src.committeeId) : null;
+    if (!committee) {
+      const cname = str(b.committeeName, 60);
+      if (!cname) return send(res, 400, { error: '위원회 이름을 입력하세요.' });
+      committee = db.committees.find((c) => c.name === cname);
+      if (!committee) { committee = { id: nextId('committees'), name: cname, orgLabel: cname }; db.committees.push(committee); }
+    }
     const code = newCode();
-    const m = { ...src, id: nextId('meetings'), title: str(b.title, 120) || `${src.title} (복제)`, status: 'draft', opensAt: null, closesAt: null, entryCodeHash: sha256(code), form: { ...src.form }, createdAt: now() };
+    const m = {
+      id: nextId('meetings'), committeeId: committee.id, title: str(b.title, 120) || (src ? `${src.title} (복제)` : `${committee.name} 서면결의`),
+      status: 'draft', opensAt: null, closesAt: null, receiptPrefix: src ? src.receiptPrefix : 'RES', entryCodeHash: sha256(code),
+      form: src ? { ...src.form } : { title: `${committee.name} 안건 서면결의서`, committeeLabel: committee.orgLabel, dateLabel: '', signDate: '', intro: '위 안건에 대하여 본인은 다음과 같이 의견을 제출합니다.(해당란에 ○표 해주세요.)', agendaNote: '(※ 세부사항 심의자료 참조)' },
+      ownerId: admin.managerId, createdAt: now(),
+    };
     db.meetings.push(m);
     db.agenda_items.push({ id: nextId('agenda_items'), meetingId: m.id, seq: 1, title: '새 안건', formTitle: '', material: null });
-    setRoster(m, rosterOf(src.id).map((r) => r.member));
-    audit('admin', m.id, '회의 복제', `원본 #${src.id}`, ip); await store.save();
+    if (src) setRoster(m, rosterOf(src.id).map((r) => r.member));
+    audit(actor, m.id, src ? '회의 복제' : '회의 생성', src ? `원본 #${src.id}` : '', ip); await store.save();
     return send(res, 200, { id: m.id, code });
   }
   const mt = p.match(/^\/api\/admin\/meeting\/(\d+)(\/[a-z.]+)?$/);
   if (mt) {
     const meeting = byId('meetings', mt[1]);
-    if (!meeting) return send(res, 404, { error: '회의가 없습니다.' });
+    if (!canSee(meeting)) return send(res, 404, { error: '회의가 없습니다.' });
     const sub = mt[2] || '';
     if (!sub && req.method === 'GET') return send(res, 200, adminState(meeting));
     if (!sub && req.method === 'PUT') {
@@ -427,18 +514,23 @@ async function handle(req, res) {
       for (const k of ['opensAt', 'closesAt']) if (k in b) { const d = b[k] ? new Date(b[k]) : null; if (d && isNaN(d)) return send(res, 400, { error: '날짜 형식이 올바르지 않습니다.' }); meeting[k] = d ? d.toISOString() : null; }
       if (b.receiptPrefix) meeting.receiptPrefix = str(b.receiptPrefix, 10).replace(/[^A-Za-z0-9]/g, '') || meeting.receiptPrefix;
       if (b.form) for (const k of ['title', 'committeeLabel', 'dateLabel', 'signDate', 'intro', 'agendaNote']) if (k in b.form) meeting.form[k] = str(b.form[k], 300);
-      audit('admin', meeting.id, '회의 설정 변경', `상태 ${meeting.status}`, ip); await store.save();
+      if (isSuper && 'ownerId' in b) {                   // 담당자 배정은 전체 관리자만
+        const oid = b.ownerId ? Number(b.ownerId) : null;
+        if (oid && !db.managers.some((x) => x.id === oid)) return send(res, 400, { error: '담당자가 없습니다.' });
+        meeting.ownerId = oid;
+      }
+      audit(actor, meeting.id, '회의 설정 변경', `상태 ${meeting.status}, 담당 ${ownerName(meeting) || '없음'}`, ip); await store.save();
       return send(res, 200, adminState(meeting));
     }
     if (sub === '/code' && req.method === 'POST') {
       const code = newCode(); meeting.entryCodeHash = sha256(code);
-      audit('admin', meeting.id, '입장 코드 재발급', '', ip); await store.save();
+      audit(actor, meeting.id, '입장 코드 재발급', '', ip); await store.save();
       return send(res, 200, { code });
     }
     if (sub === '/members' && req.method === 'PUT') {
       const b = await readBody(req);
       setRoster(meeting, Array.isArray(b.rows) ? b.rows : []);
-      audit('admin', meeting.id, '명단 변경', `${(b.rows || []).length}명`, ip); await store.save();
+      audit(actor, meeting.id, '명단 변경', `${(b.rows || []).length}명`, ip); await store.save();
       return send(res, 200, adminState(meeting));
     }
     if (sub === '/agenda' && req.method === 'PUT') {
@@ -454,19 +546,21 @@ async function handle(req, res) {
         return Object.assign(item, { seq: i + 1, title: str(a.title, 200), formTitle: str(a.formTitle, 200) });
       });
       db.agenda_items = db.agenda_items.filter((a) => a.meetingId !== meeting.id).concat(next);
-      audit('admin', meeting.id, '안건 변경', `${next.length}건`, ip); await store.save();
+      audit(actor, meeting.id, '안건 변경', `${next.length}건`, ip); await store.save();
       return send(res, 200, adminState(meeting));
     }
     if (sub === '/export.csv' && req.method === 'GET') {
       res.writeHead(200, { ...SEC_HEADERS, 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="result.csv"; filename*=UTF-8''${encodeURIComponent(`${meeting.title}_결과.csv`)}` });
       return res.end(csv(meeting));
     }
-    if (sub === '/audit' && req.method === 'GET') return send(res, 200, { log: db.audit_log.filter((l) => l.meetingId === meeting.id || !l.meetingId).slice(-1000).reverse() });
+    if (sub === '/audit' && req.method === 'GET') {
+      return send(res, 200, { log: db.audit_log.filter((l) => l.meetingId === meeting.id || (isSuper && !l.meetingId)).slice(-1000).reverse() });
+    }
   }
   const am = p.match(/^\/api\/admin\/agenda\/(\d+)\/material$/);
   if (am) {
     const a = byId('agenda_items', am[1]);
-    if (!a) return send(res, 404, { error: '안건이 없습니다.' });
+    if (!a || !canSee(byId('meetings', a.meetingId))) return send(res, 404, { error: '안건이 없습니다.' });
     if (req.method === 'GET') {                       // 관리자 미리보기
       const buf = a.material && await store.getFile(a.material);
       if (!buf) return send(res, 404, { error: '자료가 없습니다.' });
@@ -479,30 +573,32 @@ async function handle(req, res) {
       if (!MATERIAL_TYPES.includes(ext)) return send(res, 400, { error: 'PDF, HTML, PNG, JPG만 올릴 수 있습니다.' });
       a.material = `${a.id}-${crypto.randomBytes(4).toString('hex')}${ext}`;
       await store.putFile(a.material, Buffer.from(String(b.data || ''), 'base64'));
-      audit('admin', a.meetingId, '심의자료 등록', `${a.title} (${str(b.filename, 100)})`, ip); await store.save();
+      audit(actor, a.meetingId, '심의자료 등록', `${a.title} (${str(b.filename, 100)})`, ip); await store.save();
       return send(res, 200, { ok: true });
     }
   }
   const vm = p.match(/^\/api\/admin\/vote\/(\d+)\/(void|mail)$/);
   if (vm && req.method === 'POST') {
     const v = byId('votes', vm[1]);
-    if (!v) return send(res, 404, { error: '제출 기록이 없습니다.' });
+    if (!v || !canSee(byId('meetings', v.meetingId))) return send(res, 404, { error: '제출 기록이 없습니다.' });
     if (vm[2] === 'void') {
       const b = await readBody(req);
       const reason = str(b.reason, 300);
       if (!reason) return send(res, 400, { error: '무효화 사유를 입력하세요.' });
       if (v.voidedAt) return send(res, 400, { error: '이미 무효화된 제출입니다.' });
       v.voidedAt = now(); v.voidReason = reason;
-      audit('admin', v.meetingId, '제출 무효화', `${byId('members', v.memberId).name} ${v.receiptNo}: ${reason}`, ip); await store.save();
+      audit(actor, v.meetingId, '제출 무효화', `${byId('members', v.memberId).name} ${v.receiptNo}: ${reason}`, ip); await store.save();
       return send(res, 200, { ok: true });
     }
     const to = await sendResolutionMail(v, 'admin');
     return send(res, 200, { ok: true, to });
   }
   if (p === '/api/admin/backup' && req.method === 'GET') {
-    audit('admin', null, '전체 백업 내려받기', '', ip); await store.save();
+    if (!isSuper) return send(res, 403, { error: '전체 백업은 전체 관리자만 내려받을 수 있습니다.' });
+    audit(actor, null, '전체 백업 내려받기', '', ip); await store.save();
     res.writeHead(200, { ...SEC_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': `attachment; filename="resolution-backup-${now().slice(0, 10)}.json"` });
-    return res.end(JSON.stringify(db));
+    // 담당자 비밀번호 해시는 백업에서 제외
+    return res.end(JSON.stringify({ ...db, managers: db.managers.map(({ hash, salt, ...m }) => m) }));
   }
   return send(res, 404, { error: 'not found' });
 }

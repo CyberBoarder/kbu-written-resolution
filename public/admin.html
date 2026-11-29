@@ -17,15 +17,33 @@ nav.tabs button.on { background: var(--brand); color: #fff }
 .kpi b { display: block; font-size: 24px }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px }
 @media (max-width: 640px) { .grid2 { grid-template-columns: 1fr } }
-td button { padding: 6px 10px; font-size: 13px }
-.code { font: 700 28px/1.2 ui-monospace, Menlo, monospace; letter-spacing: 4px; background: #fef9c3; padding: 10px 14px; border-radius: 10px; display: inline-block }
+td button, .mini { padding: 6px 10px; font-size: 13px }
+.code { font: 700 24px/1.2 ui-monospace, Menlo, monospace; letter-spacing: 3px; background: #fef9c3; padding: 8px 12px; border-radius: 10px; display: inline-block; user-select: all }
+.who-bar { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap }
+table.edit td { padding: 4px; vertical-align: middle }
+table.edit input { padding: 7px 8px; border-radius: 8px; font-size: 14px; min-width: 96px }
+table.edit input[data-k=email] { min-width: 200px }
+table.edit td.n { width: 34px; color: var(--muted); text-align: center }
+table.edit td.act { white-space: nowrap; width: 1% }
+table.edit tr.locked input[data-k=name] { background: #f1f5f9 }
+.notice { background: #fef9c3; border-radius: 10px; padding: 12px; margin: 8px 0 }
 </style>
 </head>
 <body>
-<header class="top"><h1>서면결의 관리자</h1><p id="hd-sub">로그인하세요.</p></header>
+<header class="top">
+  <div class="who-bar">
+    <div><h1>서면결의 관리자</h1><p id="hd-sub">로그인하세요.</p></div>
+    <div class="row" id="hd-actions" hidden style="flex:none">
+      <span id="hd-user" style="align-self:center;font-size:14px"></span>
+      <button type="button" class="sub mini" id="btn-password" hidden>비밀번호 변경</button>
+      <button type="button" class="sub mini" id="btn-logout">로그아웃</button>
+    </div>
+  </div>
+</header>
 <main>
   <form id="login" class="card" style="max-width:420px">
     <h2>관리자 로그인</h2>
+    <label class="field"><span>아이디</span><input id="login-id" type="text" required autocomplete="username" autocapitalize="none" placeholder="담당자 아이디 (전체 관리자는 admin)"/></label>
     <label class="field"><span>비밀번호</span><input id="pw" type="password" required autocomplete="current-password"/></label>
     <p class="err" id="login-err"></p>
     <button class="block">로그인</button>
@@ -35,17 +53,20 @@ td button { padding: 6px 10px; font-size: 13px }
     <div class="card">
       <div class="row" style="align-items:end">
         <label class="field" style="flex:3;margin:0"><span>서면결의(회의)</span><select id="meeting"></select></label>
-        <button type="button" class="sub" id="btn-import" style="flex:none">회의 파일 가져오기</button>
+        <button type="button" id="btn-new" style="flex:none">새 회의</button>
         <button type="button" class="sub" id="btn-copy" style="flex:none">이 회의 복제</button>
-        <button type="button" class="sub" id="btn-logout" style="flex:none">로그아웃</button>
+        <button type="button" class="sub" id="btn-import" style="flex:none">회의 파일 가져오기</button>
       </div>
       <input type="file" id="import-file" accept=".json,application/json" hidden/>
-      <p id="code-box" hidden></p>
+      <div id="code-box" class="notice" hidden></div>
     </div>
+
+    <p class="card muted" id="empty" hidden>담당 회의가 없습니다. <b>새 회의</b>를 만들거나 <b>회의 파일 가져오기</b>로 등록하세요.</p>
 
     <nav class="tabs" id="tabs">
       <button data-tab="status" class="on">진행 현황</button><button data-tab="results">결과 집계</button><button data-tab="print">결의서 출력</button>
       <button data-tab="settings">회의 설정</button><button data-tab="agenda">안건·자료</button><button data-tab="members">위원 명단</button><button data-tab="data">백업·로그</button>
+      <button data-tab="managers" data-super hidden>담당자 관리</button>
     </nav>
 
     <section class="card" data-panel="status">
@@ -72,6 +93,7 @@ td button { padding: 6px 10px; font-size: 13px }
         <label class="field"><span>시작 시각 (비우면 즉시)</span><input type="datetime-local" name="opensAt"/></label>
         <label class="field"><span>마감 시각 (비우면 수동 마감)</span><input type="datetime-local" name="closesAt"/></label>
         <label class="field"><span>접수번호 머리글</span><input type="text" name="receiptPrefix"/></label>
+        <label class="field" data-super hidden><span>담당자 (전체 관리자만 변경)</span><select name="ownerId" id="owner-select"></select></label>
       </div>
       <h3>서면결의서 양식 문구</h3>
       <div class="grid2">
@@ -96,19 +118,33 @@ td button { padding: 6px 10px; font-size: 13px }
 
     <section class="card" data-panel="members" hidden>
       <h2>위원 명단</h2>
-      <p class="muted">한 줄에 한 명: <b>소속 [Tab] 직위 [Tab] 성명 [Tab] 이메일</b> (엑셀에서 4열을 복사해 붙여넣기). 줄 순서가 출력 순서입니다. 제출한 위원은 무효화 전에는 뺄 수 없습니다.</p>
-      <textarea id="members-tsv" style="min-height:360px;font-family:ui-monospace,Menlo,monospace;font-size:13px"></textarea>
-      <div class="row"><button type="button" id="members-save">명단 저장</button></div>
+      <p class="muted">줄 순서가 결의서 출력 순서입니다. 성명은 위원 본인 확인에 쓰이므로 겹치면 안 됩니다. 엑셀에서 여러 행(소속·직위·성명·이메일 4열)을 복사해 아무 칸에나 붙여넣으면 행이 한 번에 추가됩니다. 제출한 위원은 무효화 전에는 삭제할 수 없습니다.</p>
+      <div class="scroll-x"><table class="list edit"><thead><tr><th>#</th><th>소속</th><th>직위</th><th>성명</th><th>이메일</th><th></th></tr></thead><tbody id="members-body"></tbody></table></div>
+      <div class="row" style="margin-top:10px"><button type="button" class="sub" id="member-add">+ 위원 추가</button><button type="button" id="members-save">명단 저장</button></div>
       <p class="err" id="members-err"></p>
     </section>
 
     <section class="card" data-panel="data" hidden>
       <h2>백업·내보내기</h2>
-      <div class="row"><a class="btn" id="dl-csv">결과 CSV (엑셀)</a><a class="btn sub" href="/api/admin/backup">전체 백업 JSON (서명 포함)</a></div>
-      <p class="muted">전체 백업에는 서명 이미지가 들어 있습니다. 공유 범위를 제한해 보관하세요.</p>
+      <div class="row"><a class="btn" id="dl-csv">결과 CSV (엑셀)</a><a class="btn sub" href="/api/admin/backup" data-super hidden>전체 백업 JSON (서명 포함)</a></div>
+      <p class="muted" data-super hidden>전체 백업에는 모든 회의의 서명 이미지가 들어 있습니다. 공유 범위를 제한해 보관하세요.</p>
       <h3>메일 발송 기록</h3><div class="scroll-x"><table class="list"><thead><tr><th>시각</th><th>대상</th><th>주소</th><th>요청</th><th>결과</th></tr></thead><tbody id="mail-log"></tbody></table></div>
-      <h3>감사 로그 <button type="button" class="sub" id="load-audit" style="padding:4px 10px;font-size:13px">불러오기</button></h3>
+      <h3>감사 로그 <button type="button" class="sub mini" id="load-audit">불러오기</button></h3>
       <div class="scroll-x"><table class="list"><thead><tr><th>시각(KST)</th><th>주체</th><th>동작</th><th>내용</th><th>IP</th></tr></thead><tbody id="audit"></tbody></table></div>
+    </section>
+
+    <section class="card" data-panel="managers" hidden>
+      <h2>담당자 관리</h2>
+      <p class="muted">담당자는 본인이 만든 회의와 전체 관리자가 배정한 회의만 볼 수 있습니다. 기존 회의는 "회의 설정 → 담당자"에서 배정합니다.</p>
+      <form id="mgr-form" class="row" style="align-items:end">
+        <label class="field" style="margin:0"><span>이름</span><input type="text" name="name" required placeholder="홍길동"/></label>
+        <label class="field" style="margin:0"><span>아이디</span><input type="text" name="loginId" required autocapitalize="none" placeholder="영문 소문자·숫자 3~30자"/></label>
+        <label class="field" style="margin:0"><span>이메일 (선택)</span><input type="email" name="email"/></label>
+        <button style="flex:none">담당자 추가</button>
+      </form>
+      <p class="err" id="mgr-err"></p>
+      <div id="mgr-pw" class="notice" hidden></div>
+      <div class="scroll-x"><table class="list"><thead><tr><th>이름</th><th>아이디</th><th>이메일</th><th>상태</th><th>담당 회의</th><th></th></tr></thead><tbody id="mgr-list"></tbody></table></div>
     </section>
   </div>
 </main>

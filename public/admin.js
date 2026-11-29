@@ -3,7 +3,7 @@
 const $ = (id) => document.getElementById(id);
 const F = window.ResolutionForm;
 const esc = F.esc;
-let S = null, meetingId = null, timer = null;
+let S = null, meetingId = null, timer = null, ME = null, MANAGERS = [], rows = [];
 document.head.insertAdjacentHTML('beforeend', `<style>${F.CSS}</style>`);
 
 async function api(path, method = 'GET', body) {
@@ -16,16 +16,33 @@ async function api(path, method = 'GET', body) {
 const toLocal = (iso) => (iso ? F.kst(iso).slice(0, 16).replace(' ', 'T') : '');
 const fromLocal = (v) => (v ? `${v}:00+09:00` : '');
 
-function showLogin() { $('login').hidden = false; $('app').hidden = true; clearInterval(timer); }
+function showLogin() {
+  $('login').hidden = false; $('app').hidden = true; $('hd-actions').hidden = true; $('hd-sub').textContent = '로그인하세요.';
+  ME = null; meetingId = null; S = null; MANAGERS = []; rows = []; clearInterval(timer);
+  // 이전 사용자의 입장 코드·비밀번호 안내, 목록이 다음 로그인 사용자에게 보이지 않게 지움
+  for (const id of ['code-box', 'mgr-pw']) { $(id).hidden = true; $(id).innerHTML = ''; }
+  for (const id of ['meeting', 'roster', 'voided', 'results', 'members-body', 'mgr-list', 'mail-log', 'audit', 'agenda-list']) $(id).innerHTML = '';
+}
 function showCode(code, what) {
   $('code-box').hidden = false;
   $('code-box').innerHTML = `${esc(what)} 위원 입장 코드: <span class="code">${esc(code)}</span><br/><span class="muted">이 화면을 벗어나면 다시 볼 수 없습니다. 위원 안내문에 적어 두세요. 안내 링크: <b>${esc(location.origin)}/?code=${esc(code)}</b></span>`;
 }
 
 async function loadMeetings(select) {
+  if (!ME) {
+    ME = await api('/api/admin/me');
+    $('hd-user').textContent = ME.role === 'super' ? '전체 관리자' : `담당자 ${ME.name} (${ME.loginId})`;
+    $('hd-actions').hidden = false;
+    $('btn-password').hidden = ME.role === 'super';
+    document.querySelectorAll('[data-super]').forEach((el) => { el.hidden = ME.role !== 'super'; });
+    if (ME.role === 'super') await loadManagers();
+  }
   const { meetings } = await api('/api/admin/meetings');
   const statusName = { draft: '준비', open: '진행', closed: '마감', archived: '보관' };
-  $('meeting').innerHTML = meetings.map((m) => `<option value="${m.id}">#${m.id} ${esc(m.title)} [${statusName[m.status]}${m.status === 'open' && !m.open ? '·기간 외' : ''}]</option>`).join('');
+  $('meeting').innerHTML = meetings.map((m) => `<option value="${m.id}">#${m.id} ${esc(m.title)} [${statusName[m.status]}${m.status === 'open' && !m.open ? '·기간 외' : ''}]${ME.role === 'super' ? ` · ${esc(m.ownerName || '담당자 없음')}` : ''}</option>`).join('');
+  const none = !meetings.length;
+  $('empty').hidden = !none; $('tabs').hidden = none; $('btn-copy').hidden = none; $('meeting').disabled = none;
+  document.querySelectorAll('[data-panel]').forEach((p) => { if (none) p.hidden = true; else p.hidden = p.dataset.panel !== (document.querySelector('#tabs button.on')?.dataset.tab || 'status'); });
   // 기본 선택: 보관되지 않은 회의 중 가장 오래된 것(진행 중인 본 회의) → 없으면 마지막 회의
   meetingId = select || meetingId || (meetings.find((m) => m.status !== 'archived') || meetings[meetings.length - 1])?.id;
   if (meetingId) $('meeting').value = meetingId;
@@ -36,7 +53,7 @@ async function loadMeetings(select) {
 }
 
 async function refresh(full) {
-  if (!meetingId) { $('hd-sub').textContent = '회의가 없습니다. "회의 파일 가져오기"로 등록하세요.'; return; }
+  if (!meetingId) { $('hd-sub').textContent = '담당 회의가 없습니다.'; return; }
   S = await api(`/api/admin/meeting/${meetingId}`);
   $('hd-sub').textContent = `${S.committee.name} · ${S.meeting.title}`;
   renderStatus(); renderResults(); renderLog();
@@ -119,8 +136,12 @@ $('print-all').onclick = () => printPages(S.roster.map((m) => pageFor(m, m.vote)
 $('print-done').onclick = () => { const d = S.roster.filter((m) => m.vote); if (!d.length) return alert('제출한 위원이 없습니다.'); printPages(d.map((m) => pageFor(m, m.vote)), `${S.meeting.form.title} (제출자)`); };
 
 // ---------- 설정 ----------
+function fillOwner() {
+  $('owner-select').innerHTML = '<option value="">담당자 없음 (전체 관리자만 봄)</option>' + MANAGERS.map((x) => `<option value="${x.id}">${esc(x.name)} (${esc(x.loginId)})${x.active ? '' : ' - 사용중지'}</option>`).join('');
+}
 function renderSettings() {
   const f = $('settings'), m = S.meeting;
+  if (ME.role === 'super') fillOwner();
   for (const el of f.elements) {
     if (!el.name) continue;
     const [a, b] = el.name.split('.');
@@ -132,12 +153,12 @@ $('settings').onsubmit = async (e) => {
   e.preventDefault();
   const f = e.target, body = { form: {} };
   for (const el of f.elements) {
-    if (!el.name) continue;
+    if (!el.name || (el.name === 'ownerId' && ME.role !== 'super')) continue;
     const [a, b] = el.name.split('.');
     const v = el.type === 'datetime-local' ? fromLocal(el.value) : el.value;
     if (b) body.form[b] = v; else body[a] = v;
   }
-  try { $('settings-err').textContent = ''; S = await api(`/api/admin/meeting/${meetingId}`, 'PUT', body); await loadMeetings(meetingId); $('settings-err').textContent = '저장했습니다.'; }
+  try { $('settings-err').textContent = ''; S = await api(`/api/admin/meeting/${meetingId}`, 'PUT', body); await loadMeetings(meetingId); if (ME.role === 'super') await loadManagers(); $('settings-err').textContent = '저장했습니다.'; }
   catch (x) { $('settings-err').textContent = x.message; }
 };
 $('reissue').onclick = async () => {
@@ -175,15 +196,54 @@ $('agenda-save').onclick = async () => {
   catch (x) { $('agenda-err').textContent = x.message; }
 };
 
-// ---------- 명단 ----------
-function renderMembers() { $('members-tsv').value = S.roster.map((m) => [m.org, m.position, m.name, m.email].join('\t')).join('\n'); }
+// ---------- 명단 (표 편집) ----------
+const COLS = [['org', '소속'], ['position', '직위'], ['name', '성명'], ['email', '이메일']];
+function renderMembers() {
+  rows = S.roster.map((m) => ({ org: m.org, position: m.position, name: m.name, email: m.email, locked: !!m.vote }));
+  drawMembers();
+}
+function drawMembers() {
+  $('members-body').innerHTML = rows.map((r, i) => `<tr data-i="${i}" class="${r.locked ? 'locked' : ''}">
+    <td class="n">${i + 1}</td>
+    ${COLS.map(([k, label]) => `<td><input type="${k === 'email' ? 'email' : 'text'}" data-k="${k}" value="${esc(r[k])}" placeholder="${label}" aria-label="${i + 1}번 ${label}"${k === 'name' && r.locked ? ' readonly title="제출한 위원은 성명을 바꿀 수 없습니다"' : ''}/></td>`).join('')}
+    <td class="act"><button type="button" class="sub mini" data-mv="-1" ${i ? '' : 'disabled'} aria-label="위로">↑</button>
+      <button type="button" class="sub mini" data-mv="1" ${i < rows.length - 1 ? '' : 'disabled'} aria-label="아래로">↓</button>
+      <button type="button" class="danger mini" data-del ${r.locked ? 'disabled title="제출한 위원은 무효화 전에는 삭제할 수 없습니다"' : ''}>삭제</button></td></tr>`).join('')
+    || '<tr><td colspan="6" class="muted">위원이 없습니다. "+ 위원 추가"를 누르거나, 추가한 칸에 엑셀 행을 붙여넣으세요.</td></tr>';
+}
+$('members-body').addEventListener('input', (e) => { const tr = e.target.closest('tr[data-i]'); if (tr && e.target.dataset.k) rows[tr.dataset.i][e.target.dataset.k] = e.target.value; });
+$('members-body').addEventListener('click', (e) => {
+  const b = e.target.closest('button'), tr = b && b.closest('tr[data-i]');
+  if (!tr) return;
+  const i = Number(tr.dataset.i);
+  if (b.dataset.mv) { const j = i + Number(b.dataset.mv); [rows[i], rows[j]] = [rows[j], rows[i]]; drawMembers(); }
+  if (b.dataset.del !== undefined) { rows.splice(i, 1); drawMembers(); }
+});
+// 엑셀 여러 행 붙여넣기 → 행 추가 (빈 행이면 그 자리에)
+$('members-body').addEventListener('paste', (e) => {
+  const text = (e.clipboardData || window.clipboardData).getData('text').replace(/\r/g, '');
+  if (!/[\t\n]/.test(text.trim())) return;
+  e.preventDefault();
+  const i = Number(e.target.closest('tr[data-i]').dataset.i);
+  const parsed = text.split('\n').filter((l) => l.trim()).map((l) => { const c = l.split(l.includes('\t') ? '\t' : ','); return { org: (c[0] || '').trim(), position: (c[1] || '').trim(), name: (c[2] || '').trim(), email: (c[3] || '').trim() }; });
+  const cur = rows[i], empty = cur && !cur.locked && !COLS.some(([k]) => cur[k]);
+  rows.splice(empty ? i : i + 1, empty ? 1 : 0, ...parsed);
+  drawMembers();
+  $('members-err').textContent = `${parsed.length}행을 붙여넣었습니다. 확인 후 "명단 저장"을 누르세요.`;
+});
+$('member-add').onclick = () => {
+  rows.push({ org: '', position: '', name: '', email: '' }); drawMembers();
+  $('members-body').querySelector(`tr[data-i="${rows.length - 1}"] input`).focus();
+};
 $('members-save').onclick = async () => {
-  const rows = $('members-tsv').value.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
-    const c = l.includes('\t') ? l.split('\t') : l.split(',');
-    return { org: c[0], position: c[1], name: c[2], email: c[3] };
-  });
-  try { $('members-err').textContent = ''; await api(`/api/admin/meeting/${meetingId}/members`, 'PUT', { rows }); await refresh(true); $('members-err').textContent = `${rows.length}명 저장했습니다.`; }
-  catch (x) { $('members-err').textContent = x.message; }
+  const keep = rows.filter((r) => COLS.some(([k]) => String(r[k] || '').trim()));
+  const noName = keep.findIndex((r) => !String(r.name || '').trim());
+  if (noName >= 0) { $('members-err').textContent = `${rows.indexOf(keep[noName]) + 1}번 행에 성명을 입력하세요.`; return; }
+  try {
+    $('members-err').textContent = '';
+    await api(`/api/admin/meeting/${meetingId}/members`, 'PUT', { rows: keep.map(({ org, position, name, email }) => ({ org, position, name, email })) });
+    await refresh(true); $('members-err').textContent = `${keep.length}명 저장했습니다.`;
+  } catch (x) { $('members-err').textContent = x.message; }
 };
 
 // ---------- 로그 ----------
@@ -215,10 +275,74 @@ $('btn-copy').onclick = async () => {
   try { const r = await api('/api/admin/meetings', 'POST', { copyFrom: meetingId, title }); await loadMeetings(r.id); showCode(r.code, '새 회의의'); }
   catch (x) { alert(x.message); }
 };
+$('btn-new').onclick = async () => {
+  const committeeName = prompt('위원회 이름 (예: 등록금심의위원회)');
+  if (!committeeName) return;
+  const title = prompt('서면결의 이름 (관리용)', `${committeeName} 서면결의`);
+  if (!title) return;
+  try { const r = await api('/api/admin/meetings', 'POST', { committeeName, title }); await loadMeetings(r.id); showCode(r.code, '새 회의의'); }
+  catch (x) { alert(x.message); }
+};
 $('btn-logout').onclick = async () => { await api('/api/admin/logout', 'POST', {}).catch(() => {}); showLogin(); };
+$('btn-password').onclick = () => {
+  const box = document.createElement('div');
+  box.className = 'modal';
+  box.innerHTML = `<form class="sheet" style="max-width:420px"><h2>비밀번호 변경</h2>
+    <label class="field"><span>현재 비밀번호</span><input type="password" name="current" required autocomplete="current-password"/></label>
+    <label class="field"><span>새 비밀번호 (10자 이상)</span><input type="password" name="next" required minlength="10" autocomplete="new-password"/></label>
+    <p class="err"></p><div class="row"><button type="button" class="sub" data-close>취소</button><button>변경</button></div></form>`;
+  document.body.append(box);
+  box.querySelector('[data-close]').onclick = () => box.remove();
+  box.querySelector('form').onsubmit = async (e) => {
+    e.preventDefault();
+    try { await api('/api/admin/password', 'POST', { current: e.target.current.value, next: e.target.next.value }); box.remove(); alert('비밀번호를 바꿨습니다.'); }
+    catch (x) { box.querySelector('.err').textContent = x.message; }
+  };
+  box.querySelector('input').focus();
+};
+
+// ---------- 담당자 관리 (전체 관리자) ----------
+async function loadManagers() {
+  MANAGERS = (await api('/api/admin/managers')).managers; drawManagers();
+  if (S) { fillOwner(); $('owner-select').value = S.meeting.ownerId ?? ''; }   // 회의 설정의 담당자 목록도 갱신
+}
+function drawManagers() {
+  $('mgr-list').innerHTML = MANAGERS.map((m) => `<tr>
+    <td>${esc(m.name)}</td><td>${esc(m.loginId)}</td><td>${esc(m.email)}</td>
+    <td><span class="tag ${m.active ? 'done' : ''}">${m.active ? '사용' : '사용중지'}</span></td><td>${m.meetings}건</td>
+    <td style="white-space:nowrap"><button type="button" class="sub" data-mreset="${m.id}">비밀번호 재설정</button>
+      <button type="button" class="sub" data-mtoggle="${m.id}">${m.active ? '사용중지' : '다시 사용'}</button>
+      <button type="button" class="danger" data-mdel="${m.id}">삭제</button></td></tr>`).join('')
+    || '<tr><td colspan="6" class="muted">등록된 담당자가 없습니다.</td></tr>';
+}
+function showPw(m, pw, what) {
+  $('mgr-pw').hidden = false;
+  $('mgr-pw').innerHTML = `${esc(m.name)} (${esc(m.loginId)}) ${what} 비밀번호: <span class="code">${esc(pw)}</span><br/><span class="muted">이 화면을 벗어나면 다시 볼 수 없습니다. 담당자에게 메신저 등 비공개로 전달하고, 처음 로그인 후 "비밀번호 변경"을 안내하세요. 관리자 주소: <b>${esc(location.origin)}/admin</b></span>`;
+}
+$('mgr-form').onsubmit = async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  try {
+    $('mgr-err').textContent = '';
+    const r = await api('/api/admin/managers', 'POST', { name: f.elements.name.value, loginId: f.elements.loginId.value, email: f.elements.email.value });
+    f.reset(); await loadManagers(); showPw(r.manager, r.password, '초기');
+  } catch (x) { $('mgr-err').textContent = x.message; }
+};
+$('mgr-list').onclick = async (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  const id = Number(b.dataset.mreset || b.dataset.mtoggle || b.dataset.mdel), m = MANAGERS.find((x) => x.id === id);
+  try {
+    if (b.dataset.mreset && confirm(`${m.name} 님의 비밀번호를 새로 발급할까요? 기존 비밀번호와 로그인은 즉시 끊깁니다.`)) {
+      const r = await api(`/api/admin/managers/${id}/reset`, 'POST', {}); showPw(m, r.password, '새');
+    }
+    if (b.dataset.mtoggle) await api(`/api/admin/managers/${id}`, 'PUT', { active: !m.active });
+    if (b.dataset.mdel && confirm(`${m.name} 님 계정을 삭제할까요?`)) await api(`/api/admin/managers/${id}`, 'DELETE');
+    await loadManagers();
+  } catch (x) { $('mgr-err').textContent = x.message; }
+};
 $('login').onsubmit = async (e) => {
   e.preventDefault();
-  try { await api('/api/admin/login', 'POST', { password: $('pw').value }); $('pw').value = ''; await loadMeetings(); }
+  try { $('login-err').textContent = ''; await api('/api/admin/login', 'POST', { loginId: $('login-id').value, password: $('pw').value }); $('pw').value = ''; await loadMeetings(); }
   catch (x) { $('login-err').textContent = x.message; }
 };
 

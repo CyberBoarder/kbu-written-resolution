@@ -70,8 +70,8 @@ function client() {
     assert.ok(html.includes('○ &lt;b&gt;3명&lt;/b&gt;으로 조정') && !html.includes('<b>3명'));
     // 관리자
     assert.equal((await a('/api/admin/meetings')).status, 401);
-    assert.equal((await a('/api/admin/login', { password: 'nope' })).status, 401);
-    assert.equal((await a('/api/admin/login', { password: 'test-admin-pw' })).status, 200);
+    assert.equal((await a('/api/admin/login', { loginId: 'admin', password: 'nope' })).status, 401);
+    assert.equal((await a('/api/admin/login', { loginId: 'admin', password: 'test-admin-pw' })).status, 200);
     const mid = (await a('/api/admin/meetings')).json.meetings[0].id;
     let st = (await a(`/api/admin/meeting/${mid}`)).json;
     assert.equal(st.results.total, 3); assert.equal(st.results.submitted, 1); assert.equal(st.results.agenda[0].counts['수정의견'], 1);
@@ -97,9 +97,46 @@ function client() {
     const bundle = JSON.parse(fs.readFileSync(path.join(__dirname, 'seed', 'example.meeting.json'), 'utf8'));
     const imp = await a('/api/admin/import', bundle);
     assert.equal(imp.status, 200); assert.match(imp.json.code, /^[A-Z2-9]{6}$/);
+    // 담당자 권한 분리
+    const k = client();
+    assert.equal((await k('/api/admin/managers')).status, 401);
+    const mk = await a('/api/admin/managers', { loginId: 'kim.cs', name: '김담당', email: 'kim@example.com' });
+    assert.equal(mk.status, 200); assert.ok(mk.json.password.length >= 12);
+    assert.equal((await a('/api/admin/managers', { loginId: 'kim.cs', name: '중복' })).status, 400, '아이디 중복');
+    assert.equal((await a('/api/admin/managers', { loginId: 'admin', name: 'x' })).status, 400, 'admin 예약');
+    assert.equal((await k('/api/admin/login', { loginId: 'kim.cs', password: 'wrong' })).status, 401);
+    assert.equal((await k('/api/admin/login', { loginId: 'KIM.CS', password: mk.json.password })).status, 200, '아이디 대소문자 무관');
+    assert.equal((await k('/api/admin/me')).json.role, 'manager');
+    assert.equal((await k('/api/admin/meetings')).json.meetings.length, 0, '담당자는 남의 회의를 못 봄');
+    assert.equal((await k(`/api/admin/meeting/${mid}`)).status, 404);
+    assert.equal((await k(`/api/admin/vote/${v2.json.vote.id}/void`, { reason: 'x' })).status, 404);
+    assert.equal((await k('/api/admin/backup')).status, 403);
+    assert.equal((await k('/api/admin/managers')).status, 403);
+    const own = await k('/api/admin/meetings', { committeeName: '등록금심의위원회', title: '담당자 회의' });
+    assert.equal(own.status, 200);
+    let mine = (await k('/api/admin/meetings')).json.meetings;
+    assert.deepEqual(mine.map((x) => x.id), [own.json.id], '본인이 만든 회의만 보임');
+    assert.equal((await k(`/api/admin/meeting/${own.json.id}`, { ownerId: null }, 'PUT')).json.meeting.ownerName, '김담당', '담당자는 배정 변경 불가');
+    // 전체 관리자가 기존 회의를 담당자에게 배정 → 담당자에게 보임
+    const mgrId = mk.json.manager.id;
+    assert.equal((await a(`/api/admin/meeting/${mid}`, { ownerId: mgrId }, 'PUT')).json.meeting.ownerName, '김담당');
+    mine = (await k('/api/admin/meetings')).json.meetings;
+    assert.equal(mine.length, 2);
+    assert.equal((await k(`/api/admin/meeting/${mid}`)).json.results.total, 3);
+    assert.equal((await a(`/api/admin/managers/${mgrId}`, undefined, 'DELETE')).status, 400, '담당 회의 있으면 삭제 불가');
+    // 비밀번호 변경·재설정·사용중지
+    assert.equal((await k('/api/admin/password', { current: mk.json.password, next: 'short' })).status, 400);
+    assert.equal((await k('/api/admin/password', { current: mk.json.password, next: 'new-password-123' })).status, 200);
+    const k2 = client();
+    assert.equal((await k2('/api/admin/login', { loginId: 'kim.cs', password: 'new-password-123' })).status, 200);
+    await a(`/api/admin/managers/${mgrId}`, { active: false }, 'PUT');
+    assert.equal((await k2('/api/admin/meetings')).status, 401, '사용중지 즉시 세션 차단');
+    assert.equal((await client()('/api/admin/login', { loginId: 'kim.cs', password: 'new-password-123' })).status, 401);
+    const backup = (await a('/api/admin/backup')).json;
+    assert.ok(backup.managers.length === 1 && !backup.managers[0].hash, '백업에 비밀번호 해시 제외');
     // 저장 확인 (파일)
     const saved = JSON.parse(fs.readFileSync(path.join(tmp, 'data', 'db.json'), 'utf8'));
-    assert.equal(saved.votes.length, 2); assert.equal(saved.meetings.length, 2);
+    assert.equal(saved.votes.length, 2); assert.equal(saved.meetings.length, 3);
     console.log('OK — 모든 점검 통과');
   } finally { srv.kill(); fs.rmSync(tmp, { recursive: true, force: true }); }
 })().catch((e) => { console.error('FAIL', e); process.exitCode = 1; });
