@@ -229,7 +229,7 @@ async function driveSaveVote(v) {
   try {
     const r = await relay({ action: 'save', folderId: m.driveFolderId, subfolder: driveSub(m), filename: name, html: Form.documentHtml([Form.page(formData(m, member, v))], name) });
     v.drive = { fileId: r.fileId, url: r.url, name, at: now() }; v.driveError = '';
-  } catch (e) { v.driveError = e.message; }
+  } catch (e) { v.driveError = `${driveHint(e.message)} (원문: ${e.message})`; }
   await store.save();
 }
 async function driveMarkVoid(v) {
@@ -239,6 +239,14 @@ async function driveMarkVoid(v) {
   await store.save();
 }
 const later = (p) => p.catch((e) => console.error('[drive]', e.message));
+// 릴레이 오류 → 담당자가 할 일 (권한 미승인 / 폴더 미공유 / 키 불일치 / 구버전)
+function driveHint(msg) {
+  if (/permission to call|Required permissions|authorization/i.test(msg)) return '릴레이 계정이 드라이브 권한을 아직 승인하지 않았습니다. Apps Script 편집기에서 authorize 함수를 실행해 "허용"한 뒤 다시 시도하세요.';
+  if (/not found|찾을 수 없|No item with the given ID|Access denied|액세스|권한이 없/i.test(msg)) return '폴더를 찾을 수 없거나 쓸 권한이 없습니다. 이 폴더를 릴레이 계정에 편집자로 공유했는지, 링크가 맞는지 확인하세요.';
+  if (/unauthorized/.test(msg)) return '서버와 Apps Script의 키(MAIL_RELAY_KEY / RELAY_KEY)가 다릅니다.';
+  if (/bad recipient|unknown action/.test(msg)) return 'Apps Script가 예전 버전입니다. 배포 관리에서 새 버전으로 다시 배포하세요.';
+  return '잠시 후 다시 시도하세요.';
+}
 
 // ---------- 집계 ----------
 function results(meeting) {
@@ -608,7 +616,7 @@ async function handle(req, res) {
       const base = { folderId: meeting.driveFolderId, subfolder: driveSub(meeting) };
       if (sub === '/drive/check') {
         try { const r = await relay({ action: 'check', ...base }); return send(res, 200, { ok: true, folderName: r.folderName, url: r.url }); }
-        catch (e) { return send(res, 400, { error: `폴더에 저장할 수 없습니다: ${e.message} — 이 폴더를 릴레이 계정에 편집자로 공유했는지 확인하세요.` }); }
+        catch (e) { return send(res, 400, { error: `폴더에 저장할 수 없습니다. ${driveHint(e.message)}\n(원문: ${e.message})` }); }
       }
       if (sub === '/drive/retry') {                     // 아직 저장 안 된(또는 실패한) 제출을 다시 저장
         const todo = db.votes.filter((v) => v.meetingId === meeting.id && !v.voidedAt && !(v.drive && v.drive.fileId));

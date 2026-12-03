@@ -86,7 +86,7 @@ table.edit tr.locked input[data-k=name] { background: #f1f5f9 }
         <h3>드라이브 저장</h3>
         <p class="muted" id="drive-info"></p>
         <div class="row"><button type="button" class="sub" id="drive-retry">미저장 결의서 다시 저장</button><button type="button" id="drive-bundle">마감 묶음 저장 (전체 PDF + 결과 CSV)</button></div>
-        <p class="muted" id="drive-msg"></p>
+        <p class="muted" id="drive-msg" style="white-space:pre-wrap"></p>
       </div>
       <div class="rf-wrap" id="print-preview"><div></div></div>
     </section>
@@ -107,7 +107,7 @@ table.edit tr.locked input[data-k=name] { background: #f1f5f9 }
         <label class="field" style="flex:4;margin:0"><span>드라이브 저장 폴더 링크 (비우면 저장 안 함)</span><input type="text" name="driveFolder" placeholder="https://drive.google.com/drive/folders/..."/></label>
         <button type="button" class="sub" id="drive-check" style="flex:none">연결 확인</button>
       </div>
-      <p class="muted" id="drive-check-msg"></p>
+      <p class="muted" id="drive-check-msg" style="white-space:pre-wrap"></p>
       <h3>서면결의서 양식 문구</h3>
       <div class="grid2">
         <label class="field"><span>제목</span><input type="text" name="form.title"/></label>
