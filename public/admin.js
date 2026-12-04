@@ -41,7 +41,7 @@ async function loadMeetings(select) {
   const statusName = { draft: '준비', open: '진행', closed: '마감', archived: '보관' };
   $('meeting').innerHTML = meetings.map((m) => `<option value="${m.id}">#${m.id} ${esc(m.title)} [${statusName[m.status]}${m.status === 'open' && !m.open ? '·기간 외' : ''}]${ME.role === 'super' ? ` · ${esc(m.ownerName || '담당자 없음')}` : ''}</option>`).join('');
   const none = !meetings.length;
-  $('empty').hidden = !none; $('tabs').hidden = none; $('btn-copy').hidden = none; $('meeting').disabled = none;
+  $('empty').hidden = !none; $('tabs').hidden = none; $('btn-copy').hidden = none; $('btn-preview').hidden = none; $('meeting').disabled = none;
   document.querySelectorAll('[data-panel]').forEach((p) => { if (none) p.hidden = true; else p.hidden = p.dataset.panel !== (document.querySelector('#tabs button.on')?.dataset.tab || 'status'); });
   // 기본 선택: 보관되지 않은 회의 중 가장 오래된 것(진행 중인 본 회의) → 없으면 마지막 회의
   meetingId = select || meetingId || (meetings.find((m) => m.status !== 'archived') || meetings[meetings.length - 1])?.id;
@@ -294,6 +294,11 @@ $('import-file').onchange = async (e) => {
     const r = await api('/api/admin/import', 'POST', JSON.parse(await file.text()));
     await loadMeetings(r.id); showCode(r.code, '가져온 회의의');
   } catch (x) { alert(`가져오기 실패: ${x.message}`); }
+};
+$('btn-preview').onclick = async () => {
+  const w = window.open('about:blank', '_blank');      // 팝업 차단을 피하려고 클릭 즉시 창을 연다
+  try { await api(`/api/admin/meeting/${meetingId}/preview`, 'POST', {}); if (w) w.location = '/'; else alert('팝업이 차단되었습니다. 새 탭에서 이 사이트 주소(/)를 열면 미리보기가 시작됩니다.'); }
+  catch (x) { if (w) w.close(); alert(x.message); }
 };
 $('btn-copy').onclick = async () => {
   const committeeName = prompt('위원회 이름 (다른 위원회면 바꿔 주세요)', S.committee.name);

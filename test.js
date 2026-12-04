@@ -183,6 +183,22 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     assert.equal((await client()('/api/admin/login', { loginId: 'kim.cs', password: 'new-password-123' })).status, 401);
     const backup = (await a('/api/admin/backup')).json;
     assert.ok(backup.managers.length === 1 && !backup.managers[0].hash, '백업에 비밀번호 해시 제외');
+    // 위원 화면 미리보기: 기록 남지 않음, 권한 있는 회의만
+    const pv = client();
+    assert.equal((await pv('/api/admin/login', { loginId: 'admin', password: 'test-admin-pw' })).status, 200);
+    const votesBefore = (await a(`/api/admin/meeting/${mid}`)).json.results.submitted;
+    assert.equal((await pv(`/api/admin/meeting/${mid}/preview`, {})).status, 200);
+    let pme = (await pv('/api/me')).json;
+    assert.equal(pme.preview, true); assert.equal(pme.meeting.open, true, '마감·준비 상태여도 미리보기 가능'); assert.equal(pme.vote, null);
+    assert.equal((await pv('/api/vote', { items: [{ agendaId: aid, choice: '원안찬성' }], signature: png(60, 20) })).status, 400, '동의 전 제출 불가');
+    await pv('/api/progress', { step: 'consent' });
+    const pvv = await pv('/api/vote', { items: [{ agendaId: aid, choice: '수정의견', opinion: '시험' }], signature: png(60, 20) });
+    assert.equal(pvv.status, 200); assert.match(pvv.json.vote.receiptNo, /^미리보기-/);
+    assert.equal((await pv('/api/me')).json.vote.receiptNo, pvv.json.vote.receiptNo);
+    assert.equal((await pv('/api/mail', {})).status, 400, '미리보기 메일 없음');
+    assert.equal((await a(`/api/admin/meeting/${mid}`)).json.results.submitted, votesBefore, '미리보기 제출은 집계에 없음');
+    await pv('/api/preview/reset', {}); assert.equal((await pv('/api/me')).json.vote, null);
+    assert.equal((await k2(`/api/admin/meeting/${mid}/preview`, {})).status, 401, '사용중지 담당자는 미리보기 불가');
     // 저장 확인 (파일)
     const saved = JSON.parse(fs.readFileSync(path.join(tmp, 'data', 'db.json'), 'utf8'));
     assert.equal(saved.votes.length, 2); assert.equal(saved.meetings.length, 4);

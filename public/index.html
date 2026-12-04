@@ -11,6 +11,11 @@
 <body>
 <header class="top"><h1 id="hd-title">위원회 서면결의</h1><p id="hd-sub">입장 코드와 성명을 입력해 주세요.</p></header>
 <main>
+  <div id="preview-bar" class="card" hidden style="background:#fef9c3;border:2px solid #eab308">
+    <b>미리보기(테스트) 모드</b> — 위원이 보는 화면 그대로 진행해 볼 수 있습니다. 제출·서명은 <b>저장되지 않고</b> 집계·출력·드라이브·메일에 반영되지 않습니다.
+    <p class="muted" id="preview-status" style="margin:4px 0"></p>
+    <button type="button" class="sub mini" id="preview-reset">처음부터 다시</button> <a class="btn sub mini" href="/manual.html#member" target="_blank" rel="noopener">위원 화면 설명서</a>
+  </div>
   <div class="steps" id="steps" hidden><i></i><i></i><i></i><i></i></div>
 
   <!-- ① 입장 -->

@@ -35,6 +35,7 @@ table.edit tr.locked input[data-k=name] { background: #f1f5f9 }
     <div><h1>서면결의 관리자</h1><p id="hd-sub">로그인하세요.</p></div>
     <div class="row" id="hd-actions" hidden style="flex:none">
       <span id="hd-user" style="align-self:center;font-size:14px"></span>
+      <a class="btn sub mini" href="/manual.html" target="_blank" rel="noopener">사용 설명서</a>
       <button type="button" class="sub mini" id="btn-password" hidden>비밀번호 변경</button>
       <button type="button" class="sub mini" id="btn-logout">로그아웃</button>
     </div>
@@ -43,6 +44,7 @@ table.edit tr.locked input[data-k=name] { background: #f1f5f9 }
 <main>
   <form id="login" class="card" style="max-width:420px">
     <h2>관리자 로그인</h2>
+    <p class="muted" style="margin-top:-6px">처음이면 <a href="/manual.html" target="_blank" rel="noopener">사용 설명서</a>를 먼저 보세요.</p>
     <label class="field"><span>아이디</span><input id="login-id" type="text" required autocomplete="username" autocapitalize="none" placeholder="담당자 아이디 (전체 관리자는 admin)"/></label>
     <label class="field"><span>비밀번호</span><input id="pw" type="password" required autocomplete="current-password"/></label>
     <p class="err" id="login-err"></p>
@@ -54,6 +56,7 @@ table.edit tr.locked input[data-k=name] { background: #f1f5f9 }
       <div class="row" style="align-items:end">
         <label class="field" style="flex:3;margin:0"><span>서면결의(회의)</span><select id="meeting"></select></label>
         <button type="button" id="btn-new" style="flex:none">새 회의</button>
+        <button type="button" class="sub" id="btn-preview" style="flex:none" title="위원이 보는 화면을 직접 진행해 봅니다. 기록은 남지 않습니다.">위원 화면 미리보기</button>
         <button type="button" class="sub" id="btn-copy" style="flex:none">이 회의 복제</button>
         <button type="button" class="sub" id="btn-import" style="flex:none">회의 파일 가져오기</button>
       </div>

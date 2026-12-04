@@ -50,3 +50,4 @@ table.list th { color: var(--muted); font-weight: 600; background: #f8fafc; posi
 .tag.mid { background: #fef3c7; color: #92400e }
 .scroll-x { overflow-x: auto }
 @media (max-width: 520px) { .card { padding: 16px } .choices label { padding: 12px 4px; font-size: 15px } }
+.mini { padding: 6px 10px; font-size: 13px }

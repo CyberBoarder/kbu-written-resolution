@@ -53,7 +53,7 @@ async function mail(msgEl, btns) {
 function mailState() {
   const off = !me.mailEnabled || me.mailLeft <= 0;
   for (const b of [$('mail-btn'), $('popup-mail')]) b.disabled = off;
-  const note = !me.mailEnabled ? '메일 발송은 준비 중입니다. 인쇄/PDF 저장을 이용해 주세요.' : me.mailLeft <= 0 ? '메일 발송 횟수(3회)를 모두 사용했습니다.' : `등록된 주소 ${me.emailMasked} 로 보내드립니다.`;
+  const note = me.preview ? '미리보기에서는 메일이 발송되지 않습니다. 실제 위원은 등록된 주소로 받을 수 있습니다.' : !me.mailEnabled ? '메일 발송은 준비 중입니다. 인쇄/PDF 저장을 이용해 주세요.' : me.mailLeft <= 0 ? '메일 발송 횟수(3회)를 모두 사용했습니다.' : `등록된 주소 ${me.emailMasked} 로 보내드립니다.`;
   $('mail-msg').textContent = note; $('popup-mail-msg').textContent = note;
 }
 
@@ -68,6 +68,11 @@ function renderDone() {
 async function load() {
   try { me = await api('/api/me'); } catch (e) { if (e.status === 401) return show('s-enter'); throw e; }
   $('hd-title').textContent = me.form.title;
+  if (me.preview) {
+    const st = { draft: '준비', open: '진행', closed: '마감', archived: '보관' }[me.realStatus] || me.realStatus;
+    $('preview-bar').hidden = false;
+    $('preview-status').textContent = `실제 회의 상태: ${st}${me.realOpen ? ' (위원 제출 가능)' : ' (위원은 지금 제출할 수 없음)'}`;
+  }
   $('hd-sub').textContent = `${me.member.org} ${me.member.position} ${me.member.name} 위원님`;
   if (me.vote) return renderDone();
   if (!me.meeting.open) return show('s-closed');
@@ -144,5 +149,7 @@ $('s-ballot').onsubmit = async (e) => {
     if (x.status === 401) setTimeout(() => location.reload(), 1500);
   } finally { $('submit-btn').disabled = false; }
 };
+
+$('preview-reset').onclick = async () => { await api('/api/preview/reset', {}); pad.clear(); $('popup').hidden = true; await load(); };
 
 load().catch((e) => { show('s-enter'); $('enter-err').textContent = e.message; });

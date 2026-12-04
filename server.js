@@ -145,9 +145,10 @@ function checkSignature(s) {
   if (w < 2 || h < 2 || w > 1100 || h > 400) throw err('서명 크기를 확인하세요.');
 }
 
-function submitVote(meeting, member, body, req) {
-  if (!isOpen(meeting)) throw err('제출 기간이 아닙니다.');
-  if (activeVote(meeting.id, member.id)) throw err('이미 제출했습니다. 수정이 필요하면 담당자에게 제출 무효화를 요청하세요.');
+// preview=true: 미리보기(테스트). 검증·결의서 생성만 하고 DB·감사 로그에는 남기지 않는다.
+function submitVote(meeting, member, body, req, preview = false) {
+  if (!preview && !isOpen(meeting)) throw err('제출 기간이 아닙니다.');
+  if (!preview && activeVote(meeting.id, member.id)) throw err('이미 제출했습니다. 수정이 필요하면 담당자에게 제출 무효화를 요청하세요.');
   const given = Array.isArray(body.items) ? body.items : [];
   const items = agendaOf(meeting.id).map((a) => {
     const it = given.find((g) => Number(g.agendaId) === a.id);
@@ -160,12 +161,13 @@ function submitVote(meeting, member, body, req) {
   const n = db.votes.filter((v) => v.meetingId === meeting.id).length + 1;
   const ymd = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10).replace(/-/g, '');
   const vote = {
-    id: nextId('votes'), meetingId: meeting.id, memberId: member.id,
-    receiptNo: `${meeting.receiptPrefix}-${ymd}-${String(n).padStart(4, '0')}`, submittedAt: now(), items, signature: body.signature,
+    id: preview ? 0 : nextId('votes'), meetingId: meeting.id, memberId: member.id,
+    receiptNo: preview ? `미리보기-${ymd}` : `${meeting.receiptPrefix}-${ymd}-${String(n).padStart(4, '0')}`, submittedAt: now(), items, signature: body.signature,
     ip: clientIp(req), userAgent: str(req.headers['user-agent'], 300), voidedAt: null, voidReason: '',
   };
   vote.contentHash = sha256(JSON.stringify([meeting.id, member.id, items, vote.signature, vote.submittedAt]));
   vote.confirmCode = `${vote.contentHash.slice(0, 4)}-${vote.contentHash.slice(4, 8)}`.toUpperCase();
+  if (preview) return vote;
   db.votes.push(vote);
   audit(member.name, meeting.id, '제출', `${vote.receiptNo} ${items.map((i) => i.choice).join(',')}`, vote.ip);
   return vote;
@@ -360,6 +362,51 @@ function sendStatic(res, file) {
   fs.createReadStream(file).pipe(res);
 }
 
+async function sendMaterial(res, meeting, agendaId) {
+  const a = byId('agenda_items', agendaId);
+  const buf = a && a.meetingId === meeting.id && a.material && await store.getFile(a.material);
+  if (!buf) return send(res, 404, { error: '자료가 없습니다.' });
+  res.writeHead(200, {
+    ...SEC_HEADERS, 'Content-Type': typeOf(a.material),
+    'Content-Security-Policy': "sandbox allow-popups allow-popups-to-escape-sandbox; default-src 'none'; img-src data: https:; style-src 'unsafe-inline' https:; font-src https: data:",
+  });
+  return res.end(buf);
+}
+
+// ---------- 위원 화면 미리보기 (관리자·담당자 테스트용) ----------
+// 관리자가 /api/admin/meeting/:id/preview 로 만든 세션. 진행 상태·제출본은 세션(메모리)에만 두고 DB에는 아무것도 남기지 않는다.
+const PREVIEW_MEMBER = { id: 0, org: '미리보기', position: '위원', name: '홍길동', email: '' };
+async function previewApi(req, res, p, s) {
+  const meeting = byId('meetings', s.meetingId);
+  if (!meeting) return send(res, 401, { error: '회의가 없습니다.' });
+  const st = s.state;
+  if (p === '/api/me' && req.method === 'GET') {
+    return send(res, 200, {
+      preview: true, realStatus: meeting.status, realOpen: isOpen(meeting),
+      meeting: { title: meeting.title, open: true, status: meeting.status, closesAt: meeting.closesAt },
+      committee: byId('committees', meeting.committeeId).name,
+      ...formData(meeting, PREVIEW_MEMBER, null), vote: st.vote ? publicVote(st.vote) : null,
+      materials: agendaOf(meeting.id).filter((a) => a.material).map((a) => ({ id: a.id, title: a.title, type: path.extname(a.material).slice(1) })),
+      emailMasked: '', mailEnabled: false, mailLeft: 0, consented: st.consent, viewed: st.viewed,
+    });
+  }
+  if (p === '/api/progress' && req.method === 'POST') {
+    const b = await readBody(req);
+    if (b.step === 'consent') st.consent = true; else if (b.step === 'viewed') st.viewed = true; else return send(res, 400, { error: '알 수 없는 단계' });
+    return send(res, 200, { ok: true });
+  }
+  const mat = p.match(/^\/api\/material\/(\d+)$/);
+  if (mat && req.method === 'GET') return sendMaterial(res, meeting, mat[1]);
+  if (p === '/api/vote' && req.method === 'POST') {
+    if (!st.consent) return send(res, 400, { error: '본인 확인과 개인정보 안내 동의를 먼저 해 주세요.' });
+    st.vote = submitVote(meeting, PREVIEW_MEMBER, await readBody(req), req, true);
+    return send(res, 200, { ok: true, vote: publicVote(st.vote) });
+  }
+  if (p === '/api/mail' && req.method === 'POST') return send(res, 400, { error: '미리보기에서는 메일이 발송되지 않습니다.' });
+  if (p === '/api/preview/reset' && req.method === 'POST') { Object.assign(st, { consent: false, viewed: false, vote: null }); return send(res, 200, { ok: true }); }
+  return send(res, 404, { error: 'not found' });
+}
+
 async function handle(req, res) {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
@@ -397,6 +444,7 @@ async function handle(req, res) {
   if (!p.startsWith('/api/admin/')) {
     const s = getSession(req, 'member');
     if (!s) return send(res, 401, { error: '다시 입장해 주세요.' });
+    if (s.preview) return previewApi(req, res, p, sessions.get(s.token));
     const meeting = byId('meetings', s.meetingId), member = byId('members', s.memberId);
     const mm = db.meeting_members.find((x) => x.meetingId === meeting.id && x.memberId === member.id);
     if (!mm) return send(res, 401, { error: '명단에서 제외되었습니다. 담당자에게 문의하세요.' });
@@ -421,16 +469,7 @@ async function handle(req, res) {
       await store.save(); return send(res, 200, { ok: true });
     }
     const mat = p.match(/^\/api\/material\/(\d+)$/);
-    if (mat && req.method === 'GET') {
-      const a = byId('agenda_items', mat[1]);
-      const buf = a && a.meetingId === meeting.id && a.material && await store.getFile(a.material);
-      if (!buf) return send(res, 404, { error: '자료가 없습니다.' });
-      res.writeHead(200, {
-        ...SEC_HEADERS, 'Content-Type': typeOf(a.material),
-        'Content-Security-Policy': "sandbox allow-popups allow-popups-to-escape-sandbox; default-src 'none'; img-src data: https:; style-src 'unsafe-inline' https:; font-src https: data:",
-      });
-      return res.end(buf);
-    }
+    if (mat && req.method === 'GET') return sendMaterial(res, meeting, mat[1]);
     if (p === '/api/vote' && req.method === 'POST') {
       const b = await readBody(req);
       if (!mm.consentAt) return send(res, 400, { error: '본인 확인과 개인정보 안내 동의를 먼저 해 주세요.' });
@@ -596,6 +635,10 @@ async function handle(req, res) {
       }
       audit(actor, meeting.id, '회의 설정 변경', `상태 ${meeting.status}, 담당 ${ownerName(meeting) || '없음'}`, ip); await store.save();
       return send(res, 200, adminState(meeting));
+    }
+    if (sub === '/preview' && req.method === 'POST') {    // 위원 화면 미리보기 세션 (기록 남지 않음)
+      newSession(res, req, { kind: 'member', preview: true, meetingId: meeting.id, state: { consent: false, viewed: false, vote: null } });
+      return send(res, 200, { ok: true });
     }
     if (sub === '/code' && req.method === 'POST') {
       const code = newCode(); meeting.entryCodeHash = sha256(code);
