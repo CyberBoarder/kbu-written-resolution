@@ -84,7 +84,7 @@ function renderStatus() {
     <td><span class="tag ${cls[m.status] || ''}">${m.status}</span>${m.invitedAt ? `<br/><span class="muted" style="font-size:12px">안내 ${esc(F.kst(m.invitedAt).slice(5, 16))}</span>` : ''}</td>
     <td>${m.vote ? esc(choicesText(m.vote)) : ''}</td>
     <td>${m.vote ? `${esc(m.vote.receiptNo)}<br/><span class="muted">${esc(F.kst(m.vote.submittedAt))}</span>${driveTag(m.vote.id)}` : ''}</td>
-    <td style="white-space:nowrap">${m.vote ? `<button data-view="${m.id}">결의서</button> <button class="sub" data-mail="${m.vote.id}" ${S.mailEnabled && m.email ? '' : 'disabled'}>메일</button> <button class="danger" data-void="${m.vote.id}">무효화</button>` : ''}</td></tr>`).join('');
+    <td style="white-space:nowrap">${m.vote ? `<button data-view="${m.id}">결의서</button> <button class="sub" data-mail="${m.vote.id}" ${S.mailEnabled && m.email ? '' : 'disabled'}>메일</button> <button class="danger" data-void="${m.vote.id}">무효화</button>` : m.firstSeenAt ? `<button class="sub" data-reset="${m.id}" title="입장·동의·자료열람 기록을 지워 미입장으로 되돌립니다">입장 초기화</button>` : ''}</td></tr>`).join('');
   $('voided').innerHTML = S.voided.length ? `<h3>무효화된 제출 (보관)</h3><table class="list"><tr><th>성명</th><th>접수번호</th><th>의견</th><th>무효화</th><th></th></tr>${S.voided.map((v) => `<tr><td>${esc(v.name)}</td><td>${esc(v.receiptNo)}</td><td>${esc(choicesText(v))}</td><td>${esc(F.kst(v.voidedAt))}<br/><span class="muted">${esc(v.voidReason)}</span></td><td><button class="sub" data-view-void="${v.id}">결의서</button></td></tr>`).join('')}</table>` : '';
 }
 
@@ -119,6 +119,17 @@ document.addEventListener('click', async (e) => {
       const m = S.roster.find((x) => x.vote && x.vote.id === Number(t.dataset.mail));
       if (!confirm(`${m ? `${m.org} ${m.position} ${m.name}` : '이 위원'} 님께 제출한 결의서를 메일로 다시 보낼까요?`)) return;
       const r = await api(`/api/admin/vote/${t.dataset.mail}/mail`, 'POST', {}); alert(`${r.to} 로 보냈습니다.`); await refresh(false); }
+    if (t.dataset.reset) {
+      const m = S.roster.find((x) => x.id === Number(t.dataset.reset));
+      if (!confirm(`${m.org} ${m.position} ${m.name} 님의 진행 상태(${m.status})를 '미입장'으로 초기화할까요?\n위원은 다시 입장하면 본인 확인·동의·자료 확인부터 진행합니다. 기록은 감사 로그에 남습니다.`)) return;
+      await api(`/api/admin/meeting/${meetingId}/reset-progress`, 'POST', { memberId: m.id }); await refresh(false);
+    }
+    if (t.id === 'reset-all') {
+      const n = S.roster.filter((x) => !x.vote && x.firstSeenAt).length;
+      if (!n) return alert('초기화할 위원이 없습니다(입장·자료열람 상태인 미제출 위원 없음).');
+      if (!confirm(`제출하지 않은 위원 중 입장·자료열람 상태인 ${n}명을 모두 '미입장'으로 초기화할까요?\n제출한 위원은 바뀌지 않습니다.`)) return;
+      const r = await api(`/api/admin/meeting/${meetingId}/reset-progress`, 'POST', {}); alert(`${r.count}명을 초기화했습니다.`); await refresh(false);
+    }
     if (t.dataset.void) {
       const reason = prompt('무효화 사유를 입력하세요. (원본은 보관되고, 위원은 다시 제출할 수 있게 됩니다)');
       if (!reason) return;

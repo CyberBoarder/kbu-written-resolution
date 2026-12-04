@@ -133,6 +133,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     cf = (await a(`/api/admin/meeting/${cp.json.id}`, { committeeName: '등록금위원회', form: cf }, 'PUT')).json.meeting.form;
     assert.equal(cf.title, '등록금위원회 안건 서면결의서'); assert.equal(cf.committeeLabel, 'OO대학교 등록금위원회', '이름 변경 시 양식도 변경');
     await a(`/api/admin/meeting/${cp.json.id}`, { status: 'archived' }, 'PUT');
+    // 진행 상태 초기화: 입장만 한 위원 → 미입장, 제출한 위원은 그대로
+    const lee = (await a(`/api/admin/meeting/${mid}`)).json.roster.find((r) => r.name === '이 샘플');
+    assert.equal(lee.status, '입장');
+    assert.equal((await a(`/api/admin/meeting/${mid}/reset-progress`, { memberId: lee.id })).json.count, 1);
+    let rs = (await a(`/api/admin/meeting/${mid}`)).json.roster;
+    assert.equal(rs.find((r) => r.name === '이 샘플').status, '미입장'); assert.equal(rs.find((r) => r.name === '홍길동').status, '제출완료');
+    assert.equal((await a(`/api/admin/meeting/${mid}/reset-progress`, { memberId: lee.id })).status, 400, '이미 미입장');
+    assert.equal((await a(`/api/admin/meeting/${mid}/reset-progress`, {})).json.count, 0, '제출자는 전체 초기화에서 제외');
+    await other('/api/progress', { step: 'consent' }).then(() => 0);   // 세션은 유지되므로 다시 진행 가능
     // 무효화 → 재제출
     assert.equal((await a(`/api/admin/vote/${v1.json.vote.id}/void`, { reason: '' })).status, 400, '사유 필수');
     assert.equal((await a(`/api/admin/vote/${v1.json.vote.id}/void`, { reason: '위원 요청' })).status, 200);

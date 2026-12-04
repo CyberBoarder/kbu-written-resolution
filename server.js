@@ -765,6 +765,19 @@ async function handle(req, res) {
       audit(actor, meeting.id, '회의 설정 변경', `상태 ${meeting.status}, 담당 ${ownerName(meeting) || '없음'}`, ip); await store.save();
       return send(res, 200, adminState(meeting));
     }
+    if (sub === '/reset-progress' && req.method === 'POST') {   // 입장·동의·자료열람 상태를 '미입장'으로 (제출한 위원은 제외 → 무효화 후 가능)
+      const b = await readBody(req);
+      const only = b.memberId ? Number(b.memberId) : null;
+      const names = [];
+      for (const { mm, member } of rosterOf(meeting.id)) {
+        if ((only && member.id !== only) || activeVote(meeting.id, member.id)) continue;
+        if (!mm.firstSeenAt && !mm.consentAt && !mm.viewedAt) continue;
+        mm.firstSeenAt = null; mm.consentAt = null; mm.viewedAt = null; names.push(member.name);
+      }
+      if (only && !names.length) return send(res, 400, { error: '초기화할 진행 상태가 없습니다(미입장이거나 이미 제출한 위원).' });
+      audit(actor, meeting.id, '진행 상태 초기화', `${names.length}명: ${names.join(', ')}`, ip); await store.save();
+      return send(res, 200, { count: names.length });
+    }
     if (sub === '/invite-draft' && req.method === 'POST') {
       const b = await readBody(req);
       const d = inviteDraft(meeting, b.code, b.target === 'pending' ? 'pending' : 'all', req);
