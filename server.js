@@ -283,6 +283,14 @@ function csv(meeting) {
   return '﻿' + lines.map((l) => l.map(esc).join(',')).join('\r\n');
 }
 
+// 위원회 이름이 바뀌면 결의서 양식의 제목·위원회명 속 옛 이름도 새 이름으로 (예: "경복대학교 입학정원조정위원회" → "경복대학교 AID추진위원회")
+function renameInForm(form, oldName, newName) {
+  if (!oldName || oldName === newName) return;
+  for (const k of ['title', 'committeeLabel']) {
+    if (form[k] && form[k].includes(oldName)) form[k] = form[k].split(oldName).join(newName);
+    else if (!form[k]) form[k] = k === 'title' ? `${newName} 안건 서면결의서` : newName;
+  }
+}
 const ownerName = (m) => (m.ownerId ? (db.managers.find((x) => x.id === m.ownerId) || {}).name || '' : '');
 function adminState(meeting) {
   return {
@@ -552,6 +560,7 @@ async function handle(req, res) {
       form: src ? { ...src.form } : { title: `${committee.name} 안건 서면결의서`, committeeLabel: committee.orgLabel, dateLabel: '', signDate: '', intro: '위 안건에 대하여 본인은 다음과 같이 의견을 제출합니다.(해당란에 ○표 해주세요.)', agendaNote: '(※ 세부사항 심의자료 참조)' },
       ownerId: admin.managerId, createdAt: now(),
     };
+    if (src) renameInForm(m.form, byId('committees', src.committeeId).name, committee.name);
     db.meetings.push(m);
     db.agenda_items.push({ id: nextId('agenda_items'), meetingId: m.id, seq: 1, title: '새 안건', formTitle: '', material: null });
     if (src) setRoster(m, rosterOf(src.id).map((r) => r.member));
@@ -568,8 +577,8 @@ async function handle(req, res) {
       const b = await readBody(req);
       meeting.title = str(b.title, 120) || meeting.title;
       // 위원회 이름: 같은 위원회를 쓰는 다른 회의에 영향이 없도록, 이름을 바꾸면 그 이름의 위원회로 옮긴다(없으면 새로 만듦)
-      const cname = str(b.committeeName, 60);
-      if (cname && cname !== byId('committees', meeting.committeeId).name) {
+      const cname = str(b.committeeName, 60), oldCommittee = byId('committees', meeting.committeeId).name;
+      if (cname && cname !== oldCommittee) {
         let c = db.committees.find((x) => x.name === cname);
         if (!c) { c = { id: nextId('committees'), name: cname, orgLabel: cname }; db.committees.push(c); }
         meeting.committeeId = c.id;
@@ -578,6 +587,7 @@ async function handle(req, res) {
       for (const k of ['opensAt', 'closesAt']) if (k in b) { const d = b[k] ? new Date(b[k]) : null; if (d && isNaN(d)) return send(res, 400, { error: '날짜 형식이 올바르지 않습니다.' }); meeting[k] = d ? d.toISOString() : null; }
       if (b.receiptPrefix) meeting.receiptPrefix = str(b.receiptPrefix, 10).replace(/[^A-Za-z0-9]/g, '') || meeting.receiptPrefix;
       if (b.form) for (const k of ['title', 'committeeLabel', 'dateLabel', 'signDate', 'intro', 'agendaNote']) if (k in b.form) meeting.form[k] = str(b.form[k], 300);
+      if (cname) renameInForm(meeting.form, oldCommittee, cname);
       if ('driveFolder' in b) meeting.driveFolderId = parseFolderId(b.driveFolder);
       if (isSuper && 'ownerId' in b) {                   // 담당자 배정은 전체 관리자만
         const oid = b.ownerId ? Number(b.ownerId) : null;

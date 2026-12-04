@@ -108,6 +108,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     assert.equal((await a(`/api/admin/meeting/${mid}`, { committeeName: 'OO위원회' }, 'PUT')).json.committee.name, 'OO위원회');
     const cp = await a('/api/admin/meetings', { copyFrom: mid, title: '복제 시험', committeeName: 'AID추진위원회' });
     assert.equal((await a(`/api/admin/meeting/${cp.json.id}`)).json.committee.name, 'AID추진위원회', '복제 시 위원회 이름 지정');
+    let cf = (await a(`/api/admin/meeting/${cp.json.id}`)).json.meeting.form;
+    assert.equal(cf.title, 'AID추진위원회 안건 서면결의서'); assert.equal(cf.committeeLabel, 'OO대학교 AID추진위원회', '복제 시 양식도 변경');
+    // 설정 화면처럼 옛 양식 값을 함께 보내도 새 이름으로 바뀜
+    cf = (await a(`/api/admin/meeting/${cp.json.id}`, { committeeName: '등록금위원회', form: cf }, 'PUT')).json.meeting.form;
+    assert.equal(cf.title, '등록금위원회 안건 서면결의서'); assert.equal(cf.committeeLabel, 'OO대학교 등록금위원회', '이름 변경 시 양식도 변경');
     await a(`/api/admin/meeting/${cp.json.id}`, { status: 'archived' }, 'PUT');
     // 무효화 → 재제출
     assert.equal((await a(`/api/admin/vote/${v1.json.vote.id}/void`, { reason: '' })).status, 400, '사유 필수');
