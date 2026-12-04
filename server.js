@@ -566,6 +566,13 @@ async function handle(req, res) {
     if (!sub && req.method === 'PUT') {
       const b = await readBody(req);
       meeting.title = str(b.title, 120) || meeting.title;
+      // 위원회 이름: 같은 위원회를 쓰는 다른 회의에 영향이 없도록, 이름을 바꾸면 그 이름의 위원회로 옮긴다(없으면 새로 만듦)
+      const cname = str(b.committeeName, 60);
+      if (cname && cname !== byId('committees', meeting.committeeId).name) {
+        let c = db.committees.find((x) => x.name === cname);
+        if (!c) { c = { id: nextId('committees'), name: cname, orgLabel: cname }; db.committees.push(c); }
+        meeting.committeeId = c.id;
+      }
       if (['draft', 'open', 'closed', 'archived'].includes(b.status)) meeting.status = b.status;
       for (const k of ['opensAt', 'closesAt']) if (k in b) { const d = b[k] ? new Date(b[k]) : null; if (d && isNaN(d)) return send(res, 400, { error: '날짜 형식이 올바르지 않습니다.' }); meeting[k] = d ? d.toISOString() : null; }
       if (b.receiptPrefix) meeting.receiptPrefix = str(b.receiptPrefix, 10).replace(/[^A-Za-z0-9]/g, '') || meeting.receiptPrefix;

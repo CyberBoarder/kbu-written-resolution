@@ -171,7 +171,7 @@ function renderSettings() {
   for (const el of f.elements) {
     if (!el.name) continue;
     const [a, b] = el.name.split('.');
-    const v = a === 'driveFolder' ? (m.driveFolderId ? `https://drive.google.com/drive/folders/${m.driveFolderId}` : '') : b ? m[a][b] : m[a];
+    const v = a === 'committeeName' ? S.committee.name : a === 'driveFolder' ? (m.driveFolderId ? `https://drive.google.com/drive/folders/${m.driveFolderId}` : '') : b ? m[a][b] : m[a];
     el.value = el.type === 'datetime-local' ? toLocal(v) : v ?? '';
   }
 }

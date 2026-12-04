@@ -103,6 +103,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const saved1 = relayCalls.filter((c) => c.action === 'save').pop();
     assert.equal(saved1.folderId, '1AbCdEfGhIjK_lmn'); assert.match(saved1.filename, /^01_총장실_홍길동_EX-\d{8}-0001\.pdf$/); assert.ok(saved1.subfolder.includes('(#'));
     assert.ok((await a(`/api/admin/meeting/${mid}`)).json.drive[v1.json.vote.id].url.startsWith('https://drive.test/'));
+    // 위원회 이름 변경 (상단 표시·메일 발신 이름)
+    assert.equal((await a(`/api/admin/meeting/${mid}`, { committeeName: '등록금심의위원회' }, 'PUT')).json.committee.name, '등록금심의위원회');
+    assert.equal((await a(`/api/admin/meeting/${mid}`, { committeeName: 'OO위원회' }, 'PUT')).json.committee.name, 'OO위원회');
     // 무효화 → 재제출
     assert.equal((await a(`/api/admin/vote/${v1.json.vote.id}/void`, { reason: '' })).status, 400, '사유 필수');
     assert.equal((await a(`/api/admin/vote/${v1.json.vote.id}/void`, { reason: '위원 요청' })).status, 200);
