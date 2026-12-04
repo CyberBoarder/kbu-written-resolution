@@ -537,7 +537,8 @@ async function handle(req, res) {
     const b = await readBody(req);
     const src = b.copyFrom ? byId('meetings', b.copyFrom) : null;
     if (b.copyFrom && !canSee(src)) return send(res, 400, { error: '복제할 회의를 고르세요.' });
-    let committee = src ? byId('committees', src.committeeId) : null;
+    // 복제 시 위원회 이름을 새로 주면 그 위원회로(없으면 생성), 안 주면 원본 위원회 그대로
+    let committee = src && !str(b.committeeName, 60) ? byId('committees', src.committeeId) : null;
     if (!committee) {
       const cname = str(b.committeeName, 60);
       if (!cname) return send(res, 400, { error: '위원회 이름을 입력하세요.' });

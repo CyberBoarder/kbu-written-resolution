@@ -296,9 +296,11 @@ $('import-file').onchange = async (e) => {
   } catch (x) { alert(`가져오기 실패: ${x.message}`); }
 };
 $('btn-copy').onclick = async () => {
+  const committeeName = prompt('위원회 이름 (다른 위원회면 바꿔 주세요)', S.committee.name);
+  if (!committeeName) return;
   const title = prompt('새 서면결의 이름 (양식 문구와 명단을 복사합니다. 안건·자료는 새로 등록하세요)');
   if (!title) return;
-  try { const r = await api('/api/admin/meetings', 'POST', { copyFrom: meetingId, title }); await loadMeetings(r.id); showCode(r.code, '새 회의의'); }
+  try { const r = await api('/api/admin/meetings', 'POST', { copyFrom: meetingId, title, committeeName }); await loadMeetings(r.id); showCode(r.code, '새 회의의'); }
   catch (x) { alert(x.message); }
 };
 $('btn-new').onclick = async () => {

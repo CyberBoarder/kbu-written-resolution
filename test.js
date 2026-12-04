@@ -106,6 +106,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     // 위원회 이름 변경 (상단 표시·메일 발신 이름)
     assert.equal((await a(`/api/admin/meeting/${mid}`, { committeeName: '등록금심의위원회' }, 'PUT')).json.committee.name, '등록금심의위원회');
     assert.equal((await a(`/api/admin/meeting/${mid}`, { committeeName: 'OO위원회' }, 'PUT')).json.committee.name, 'OO위원회');
+    const cp = await a('/api/admin/meetings', { copyFrom: mid, title: '복제 시험', committeeName: 'AID추진위원회' });
+    assert.equal((await a(`/api/admin/meeting/${cp.json.id}`)).json.committee.name, 'AID추진위원회', '복제 시 위원회 이름 지정');
+    await a(`/api/admin/meeting/${cp.json.id}`, { status: 'archived' }, 'PUT');
     // 무효화 → 재제출
     assert.equal((await a(`/api/admin/vote/${v1.json.vote.id}/void`, { reason: '' })).status, 400, '사유 필수');
     assert.equal((await a(`/api/admin/vote/${v1.json.vote.id}/void`, { reason: '위원 요청' })).status, 200);
@@ -177,7 +180,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     assert.ok(backup.managers.length === 1 && !backup.managers[0].hash, '백업에 비밀번호 해시 제외');
     // 저장 확인 (파일)
     const saved = JSON.parse(fs.readFileSync(path.join(tmp, 'data', 'db.json'), 'utf8'));
-    assert.equal(saved.votes.length, 2); assert.equal(saved.meetings.length, 3);
+    assert.equal(saved.votes.length, 2); assert.equal(saved.meetings.length, 4);
     console.log('OK — 모든 점검 통과');
   } finally { srv.kill(); relaySrv.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
 })().catch((e) => { console.error('FAIL', e); process.exitCode = 1; });
