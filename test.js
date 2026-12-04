@@ -99,13 +99,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     assert.equal((await a(`/api/admin/meeting/${mid}/invite-draft`, { code: 'NOPE99' })).status, 400);
     const dr = (await a(`/api/admin/meeting/${mid}/invite-draft`, { code: 'test23', target: 'pending' })).json;
     assert.deepEqual(dr.to, ['sample@example.com'], '초안: 미제출자 중 이메일 있는 위원'); assert.equal(dr.noEmail.length, 1);
-    assert.ok(dr.text.includes('/?code=TEST23') && dr.text.includes('입장 코드: TEST23') && dr.subject.includes('서면결의 요청'));
+    assert.ok(dr.text.includes('/?code=TEST23') && dr.text.includes('o 입장코드: TEST23') && dr.text.includes('□ 심의 안건') && dr.text.includes('자동 발송'));
+    await a(`/api/admin/meeting/${mid}`, { mail: { org: '경복대학교 KBU AID 사업단', sender: '박지선', meetingName: '2026년 OO위원회 3차 회의', purpose: '규정 변경(안) 심의', contact: 'KBU AID사업단 박지선' } }, 'PUT');
+    const dr2 = (await a(`/api/admin/meeting/${mid}/invite-draft`, { code: 'test23' })).json.text;
+    assert.ok(dr2.includes('경복대학교 KBU AID 사업단 박지선입니다.') && dr2.includes('2026년 OO위원회 3차 회의를 서면결의로') && dr2.includes('o 목적: 규정 변경(안) 심의') && dr2.includes('문의: KBU AID사업단 박지선'), dr2);
+    assert.match(dr2, /o 심의 기간: \d{4}\. \d{1,2}\. \d{1,2}\.\([일월화수목금토]\)/);
     assert.equal((await a(`/api/admin/meeting/${mid}/invite-draft`, { code: 'test23' })).json.to.length, 2, '초안: 전체');
     const inv = await a(`/api/admin/meeting/${mid}/invite`, { code: 'test23', target: 'pending' });
     assert.equal(inv.status, 200, JSON.stringify(inv.json));
     assert.deepEqual(inv.json, { sent: 1, failed: 0, skipped: 1, noEmail: 1 }, '제출자 생략·메일 없는 위원 제외');
     const im = relayCalls.filter((c) => c.action === 'mail').pop();
-    assert.equal(im.to, 'sample@example.com'); assert.ok(im.body.includes('/?code=TEST23') && im.body.includes('OO 규정 개정안') && im.subject.includes('서면결의 요청'));
+    assert.equal(im.to, 'sample@example.com'); assert.ok(im.body.includes('/?code=TEST23') && im.body.includes('* OO 규정 개정안') && im.body.includes('OO위원회 위원님께') && im.body.includes('입장코드: TEST23'));
     assert.equal((await a(`/api/admin/meeting/${mid}/invite`, { code: 'TEST23' })).status, 429, '안내 메일 발송 간격');
     assert.ok((await a(`/api/admin/meeting/${mid}`)).json.roster.find((r) => r.name === '이 샘플').invitedAt);
     // 드라이브: 폴더 설정 → 연결 확인 → 기존 제출 저장
@@ -241,7 +245,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     assert.equal((await k2(`/api/admin/meeting/${mid}/preview`, {})).status, 401, '사용중지 담당자는 미리보기 불가');
     // 저장 확인 (파일)
     const saved = JSON.parse(fs.readFileSync(path.join(tmp, 'data', 'db.json'), 'utf8'));
-    assert.equal(saved.votes.length, 2); assert.equal(saved.meetings.length, 5);
+    assert.ok(saved.mail_log.some((m) => m.by === 'auto' && m.result === 'ok'), '제출 시 서면결의서 자동 발송'); assert.equal(saved.votes.length, 2); assert.equal(saved.meetings.length, 5);
     console.log('OK — 모든 점검 통과');
   } finally { srv.kill(); relaySrv.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
 })().catch((e) => { console.error('FAIL', e); process.exitCode = 1; });

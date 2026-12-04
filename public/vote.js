@@ -53,7 +53,7 @@ async function mail(msgEl, btns) {
 function mailState() {
   const off = !me.mailEnabled || me.mailLeft <= 0;
   for (const b of [$('mail-btn'), $('popup-mail')]) b.disabled = off;
-  const note = me.preview ? '미리보기에서는 메일이 발송되지 않습니다. 실제 위원은 등록된 주소로 받을 수 있습니다.' : !me.mailEnabled ? '메일 발송은 준비 중입니다. 인쇄/PDF 저장을 이용해 주세요.' : me.mailLeft <= 0 ? '메일 발송 횟수(3회)를 모두 사용했습니다.' : `등록된 주소 ${me.emailMasked} 로 보내드립니다.`;
+  const note = me.preview ? '미리보기에서는 메일이 발송되지 않습니다. 실제 위원은 등록된 주소로 받을 수 있습니다.' : !me.mailEnabled ? '메일 발송은 준비 중입니다. 인쇄/PDF 저장을 이용해 주세요.' : me.mailLeft <= 0 ? '메일 발송 횟수(3회)를 모두 사용했습니다.' : `등록된 주소 ${me.emailMasked} 로 서면결의서를 자동 발송했습니다. 메일이 오지 않으면 다시 받기를 눌러 주세요.`;
   $('mail-msg').textContent = note; $('popup-mail-msg').textContent = note;
 }
 

@@ -195,7 +195,7 @@ function renderSettings() {
   for (const el of f.elements) {
     if (!el.name) continue;
     const [a, b] = el.name.split('.');
-    const v = a === 'committeeName' ? S.committee.name : a === 'driveFolder' ? (m.driveFolderId ? `https://drive.google.com/drive/folders/${m.driveFolderId}` : '') : b ? m[a][b] : m[a];
+    const v = a === 'committeeName' ? S.committee.name : a === 'driveFolder' ? (m.driveFolderId ? `https://drive.google.com/drive/folders/${m.driveFolderId}` : '') : b ? (m[a] || {})[b] : m[a];
     el.value = el.type === 'datetime-local' ? toLocal(v) : v ?? '';
   }
 }
@@ -206,7 +206,7 @@ $('settings').onsubmit = async (e) => {
     if (!el.name || (el.name === 'ownerId' && ME.role !== 'super')) continue;
     const [a, b] = el.name.split('.');
     const v = el.type === 'datetime-local' ? fromLocal(el.value) : el.value;
-    if (b) body.form[b] = v; else body[a] = v;
+    if (b) (body[a] = body[a] || {})[b] = v; else body[a] = v;
   }
   const wasOpen = S.meeting.status === 'open';
   try { $('settings-err').textContent = ''; S = await api(`/api/admin/meeting/${meetingId}`, 'PUT', body);
@@ -304,7 +304,7 @@ $('members-save').onclick = async () => {
 function renderLog() {
   $('mail-log').innerHTML = S.mail.slice().reverse().map((m) => {
     const who = S.roster.find((x) => x.id === m.memberId);
-    return `<tr><td>${esc(F.kst(m.sentAt))}</td><td>${esc(who ? who.name : m.by === 'test' ? '(시험 메일)' : m.memberId)}</td><td>${esc(m.to)}</td><td>${{ admin: '관리자', test: '시험', member: '위원', invite: '안내' }[m.by] || m.by}</td><td>${esc(m.result)}</td></tr>`;
+    return `<tr><td>${esc(F.kst(m.sentAt))}</td><td>${esc(who ? who.name : m.by === 'test' ? '(시험 메일)' : m.memberId)}</td><td>${esc(m.to)}</td><td>${{ admin: '관리자', test: '시험', member: '위원', invite: '안내', auto: '자동' }[m.by] || m.by}</td><td>${esc(m.result)}</td></tr>`;
   }).join('');
 }
 $('load-audit').onclick = async () => {

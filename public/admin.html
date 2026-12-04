@@ -127,6 +127,15 @@ table.edit tr.locked input[data-k=name] { background: #f1f5f9 }
         <button type="button" class="sub" id="mail-test" style="flex:none">시험 메일 보내기</button>
       </div>
       <p class="muted" id="mail-test-msg" style="white-space:pre-wrap"></p>
+      <h3>안내 메일 문구</h3>
+      <p class="muted">위원 안내 메일(메일 초안·시스템 발송)에 들어갑니다. 심의 기간은 시작·마감 시각을, 안건은 안건·자료 탭을 씁니다.</p>
+      <div class="grid2">
+        <label class="field"><span>보내는 사람 소속 (예: 경복대학교 KBU AID 사업단)</span><input type="text" name="mail.org"/></label>
+        <label class="field"><span>보내는 사람 이름 (비우면 담당자 이름)</span><input type="text" name="mail.sender"/></label>
+        <label class="field"><span>회의명 (예: 2026년 AID추진위원회 3차 회의, 비우면 회의 이름)</span><input type="text" name="mail.meetingName"/></label>
+        <label class="field"><span>목적 (예: 예산 및 규정(지침) 변경(안) 심의)</span><input type="text" name="mail.purpose"/></label>
+      </div>
+      <label class="field"><span>문의처 (예: KBU AID사업단 박지선 / 줄바꿈 후 (031-000-0000, 메일주소))</span><textarea name="mail.contact" rows="2" style="min-height:0"></textarea></label>
       <h3>서면결의서 양식 문구</h3>
       <div class="grid2">
         <label class="field"><span>제목</span><input type="text" name="form.title"/></label>

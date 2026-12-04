@@ -233,41 +233,54 @@ function baseUrl(req) {
   return `${proto}://${req.headers.host}`;
 }
 // 안내 메일 초안: 담당자가 본인 메일로 직접 보내도록 받는 사람·제목·본문(일반 텍스트)만 만들어 준다. 발송·기록 변경 없음.
+// 안내 메일 문구 (회의 설정의 '안내 메일 문구'로 채움). 같은 본문을 초안·시스템 발송에 함께 쓴다.
+const josa = (w, a, b) => { const c = String(w).trim().slice(-1).charCodeAt(0) - 0xac00; return c >= 0 && c <= 11171 && c % 28 ? a : b; };
+function krDate(iso, withTime) {
+  const k = Form.kst(iso), [Y, M, D] = k.slice(0, 10).split('-').map(Number), t = k.slice(11, 16);
+  const wd = '일월화수목금토'[new Date(Date.UTC(Y, M - 1, D)).getUTCDay()];
+  return `${Y}. ${M}. ${D}.(${wd})${withTime && t !== '00:00' ? ` ${t}` : ''}`;
+}
+function inviteContent(meeting, code, req) {
+  const committee = byId('committees', meeting.committeeId), owner = ownerOf(meeting), m = meeting.mail || {};
+  const agenda = agendaOf(meeting.id), link = `${baseUrl(req)}/?code=${code}`;
+  const sender = m.sender || (owner ? owner.name : ''), org = m.org || '', name = m.meetingName || meeting.title;
+  const start = krDate(meeting.opensAt || now(), true), end = meeting.closesAt ? krDate(meeting.closesAt, true) : '';
+  const contact = m.contact || [org, sender].filter(Boolean).join(' ') + (owner && owner.email ? `\n(${owner.email})` : '');
+  const text = [
+    `${committee.name} 위원님께`,
+    `안녕하십니까.${org || sender ? ` ${[org, sender].filter(Boolean).join(' ')}입니다.` : ''}`,
+    `${name}${josa(name, '을', '를')} 서면결의로 개최합니다. 아래 심사 페이지에 접속하셔서 안건별 심의를 진행해 주시기 바랍니다.`,
+    '□ 회의 개요',
+    ...(m.purpose ? [`o 목적: ${m.purpose}`] : []),
+    `o 심의 기간: ${start}${end ? ` ~ ${end}` : ' 부터'}`,
+    'o 방식: 서면결의(웹페이지 심사)',
+    '□ 심의 안건',
+    ...agenda.map((a) => `* ${a.title}`),
+    '□ 심사 방법',
+    `o 심사 페이지: ${link}`,
+    `o 입장코드: ${code}`,
+    'o 페이지에서 안건별 상세 자료와 회의자료를 확인하신 후 의결 의견을 입력해 주십시오.',
+    '□ 심의 완료 확인',
+    relayOn() ? '심의를 마치시면 등록된 보직자 메일로 서면결의서가 자동 발송됩니다. 서면결의서 메일을 받으셨다면 심의가 정상 처리된 것입니다.'
+      : '심의를 마치시면 화면에 서면결의서가 표시됩니다. 같은 링크로 다시 들어오시면 언제든 확인하실 수 있습니다.',
+    ...(contact.trim() ? [`문의: ${contact.trim()}`] : []),
+    '감사합니다.',
+  ].join('\n');
+  const html = Form.esc(text).replace(Form.esc(link), `<a href="${Form.esc(link)}">${Form.esc(link)}</a>`).replace(/\n/g, '<br/>');
+  return { subject: `[서면결의] ${committee.name} - ${name}`, text, html, committee, owner };
+}
+
+// 안내 메일 초안: 담당자가 본인 메일로 직접 보내도록 받는 사람·제목·본문(일반 텍스트)만 만들어 준다. 발송·기록 변경 없음.
 function inviteDraft(meeting, code, target, req) {
   code = normCode(code);
   if (!code || !safeEq(meeting.entryCodeHash, sha256(code))) throw err('입장 코드가 현재 코드와 다릅니다. 모르면 "입장 코드 재발급" 후 새 코드를 넣으세요.');
-  const committee = byId('committees', meeting.committeeId), owner = ownerOf(meeting);
-  const agenda = agendaOf(meeting.id), link = `${baseUrl(req)}/?code=${code}`;
-  const agendaName = agenda.length > 1 ? `${agenda[0].title} 외 ${agenda.length - 1}건` : (agenda[0] ? agenda[0].title : meeting.title);
-  const due = meeting.closesAt ? `${Form.kst(meeting.closesAt).slice(0, 16)}까지` : '';
+  const c = inviteContent(meeting, code, req);
   const rows = rosterOf(meeting.id).filter(({ member }) => target !== 'pending' || !activeVote(meeting.id, member.id));
   const to = rows.filter((r) => r.member.email).map((r) => r.member.email);
   const noEmail = rows.filter((r) => !r.member.email).map((r) => `${r.member.org} ${r.member.position} ${r.member.name}`);
-  const text = [
-    '위원님 안녕하십니까.',
-    '',
-    `${committee.name}의 「${agendaName}」 안건에 대하여 서면결의를 요청드립니다.`,
-    '',
-    '■ 안건',
-    ...agenda.map((a) => `  - ${a.title}`),
-    '',
-    '■ 참여 방법',
-    `  1. 아래 링크에 접속합니다. (입장 코드는 자동 입력됩니다)`,
-    `     ${link}`,
-    `  2. 위원님 성명을 입력합니다.`,
-    `  3. 심의자료를 확인한 뒤 원안찬성 / 반대 / 수정의견 중 하나를 선택하고 서명합니다.`,
-    '',
-    `■ 입장 코드: ${code}`,
-    ...(due ? [`■ 기한: ${due}`] : []),
-    '',
-    '제출 직후 본인 서명이 들어간 서면결의서가 표시되며, 같은 링크로 다시 들어오시면 언제든 확인하실 수 있습니다.',
-    '',
-    '감사합니다.',
-    ...(owner ? [`${owner.name} 드림`] : []),
-  ].join('\n');
   const recentCut = Date.now() - INVITE_MEMBER_GAP;
   const recipients = rows.filter((r) => r.member.email).map((r) => ({ name: r.member.name, org: r.member.org, position: r.member.position, email: maskEmail(r.member.email), recent: !!(r.mm.invitedAt && Date.parse(r.mm.invitedAt) > recentCut) }));
-  return { to, noEmail, recipients, subject: `[서면결의 요청] ${committee.name} - ${agendaName}`, text, count: rows.length, open: isOpen(meeting) };
+  return { to, noEmail, recipients, subject: c.subject, text: c.text, count: rows.length, open: isOpen(meeting) };
 }
 
 async function sendInvites(meeting, code, target, req, actor) {
@@ -278,27 +291,16 @@ async function sendInvites(meeting, code, target, req, actor) {
   const wait = meeting.lastInviteAt ? Math.ceil((Date.parse(meeting.lastInviteAt) + INVITE_GAP - Date.now()) / 1000) : 0;
   if (wait > 0) throw Object.assign(err(`안내 메일은 ${INVITE_GAP / 60e3}분 간격으로 보낼 수 있습니다. ${wait}초 후 다시 시도하세요.`, 429), { retryAfter: wait });
   meeting.lastInviteAt = now();
-  const committee = byId('committees', meeting.committeeId), owner = ownerOf(meeting);
-  const agenda = agendaOf(meeting.id), link = `${baseUrl(req)}/?code=${code}`;
-  const agendaName = agenda.length > 1 ? `${agenda[0].title} 외 ${agenda.length - 1}건` : (agenda[0] ? agenda[0].title : meeting.title);
-  const due = meeting.closesAt ? `${Form.kst(meeting.closesAt).slice(0, 16)} (KST)까지` : '';
+  const { subject, html: body, committee, owner } = inviteContent(meeting, code, req);
   const out = { sent: 0, failed: 0, skipped: 0, noEmail: 0 };
   for (const { mm, member } of rosterOf(meeting.id)) {
     if (target === 'pending' && activeVote(meeting.id, member.id)) { out.skipped++; continue; }
     if (!member.email) { out.noEmail++; continue; }
     if (mm.invitedAt && Date.parse(mm.invitedAt) > Date.now() - INVITE_MEMBER_GAP) { out.skipped++; continue; }
-    const e = Form.esc;
-    const body = `<p>${e(member.name)} 위원님, 안녕하십니까.</p>`
-      + `<p><b>${e(committee.name)}</b>의 <b>「${e(agendaName)}」</b> 안건에 대한 서면결의를 요청드립니다.</p>`
-      + `<ul>${agenda.map((a) => `<li>${e(a.title)}</li>`).join('')}</ul>`
-      + `<p>아래 링크에 접속해 <b>성명(${e(member.name)})</b>을 입력하시고, 심의자료 확인 후 의견을 선택·서명해 주십시오.${due ? ` 기한: <b>${e(due)}</b>` : ''}</p>`
-      + `<p style="font-size:16px">▶ <a href="${e(link)}">${e(link)}</a><br/>입장 코드: <b style="letter-spacing:2px">${e(code)}</b> (링크로 들어오시면 자동 입력됩니다)</p>`
-      + `<p>제출 직후 본인 서명이 들어간 서면결의서가 표시되며, 같은 링크로 다시 들어오시면 언제든 확인하실 수 있습니다.</p>`
-      + `<p>${owner && owner.email ? '문의는 이 메일에 회신해 주십시오.' : '이 메일은 발신 전용입니다.'}</p>`;
-    const notice = Form.documentHtml([`<section class="rf-page"><p class="rf-title">${e(committee.name)} 서면결의 안내</p><p class="rf-gap"></p>${body}</section>`], '서면결의 안내');
+    const notice = Form.documentHtml([`<section class="rf-page"><p class="rf-t">${body}</p></section>`], '서면결의 안내');
     let result = 'ok';
     try {
-      await relay({ action: 'mail', to: member.email, subject: `[서면결의 요청] ${committee.name} - ${agendaName}`, body, html: notice, filename: `${safeFile(`${committee.name} 서면결의 안내`)}.pdf`,
+      await relay({ action: 'mail', to: member.email, subject, body, html: notice, filename: `${safeFile(`${committee.name} 서면결의 안내`)}.pdf`,
         senderName: `${committee.name} 서면결의${owner ? ` (담당 ${owner.name})` : ''}`, replyTo: owner && owner.email ? owner.email : '', noReply: MAIL_NO_REPLY });
       mm.invitedAt = now(); out.sent++;
     } catch (x) { result = `실패: ${x.message}`; out.failed++; }
@@ -600,6 +602,7 @@ async function handle(req, res) {
         return send(res, 503, { error: '저장 중 오류가 발생했습니다. 잠시 후 다시 제출해 주세요.' });
       }
       later(driveSaveVote(v));                               // 응답 후 드라이브 저장 (실패해도 제출 유지)
+      if (relayOn() && member.email) later(sendResolutionMail(v, 'auto'));   // 등록 메일로 서면결의서 자동 발송
       return send(res, 200, { ok: true, vote: publicVote(v) });
     }
     if (p === '/api/mail' && req.method === 'POST') {
@@ -756,6 +759,7 @@ async function handle(req, res) {
       if (b.receiptPrefix) meeting.receiptPrefix = str(b.receiptPrefix, 10).replace(/[^A-Za-z0-9]/g, '') || meeting.receiptPrefix;
       if (b.form) for (const k of ['title', 'committeeLabel', 'dateLabel', 'signDate', 'intro', 'agendaNote']) if (k in b.form) meeting.form[k] = str(b.form[k], 300);
       if (cname) renameInForm(meeting.form, oldCommittee, cname);
+      if (b.mail) { meeting.mail = meeting.mail || {}; for (const k of ['org', 'sender', 'meetingName', 'purpose', 'contact']) if (k in b.mail) meeting.mail[k] = str(b.mail[k], k === 'contact' ? 300 : 120); }
       if ('driveFolder' in b) meeting.driveFolderId = parseFolderId(b.driveFolder);
       if (isSuper && 'ownerId' in b) {                   // 담당자 배정은 전체 관리자만
         const oid = b.ownerId ? Number(b.ownerId) : null;
