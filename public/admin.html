@@ -74,6 +74,11 @@ table.edit tr.locked input[data-k=name] { background: #f1f5f9 }
 
     <section class="card" data-panel="status">
       <div class="kpi" id="kpi"></div>
+      <div class="notice" style="background:#eef2ff">
+        <b>위원 안내 메일</b> — 명단의 위원에게 "서면결의를 해 주세요" 메일(안건명, 입장 링크, 입장 코드, 기한)을 보냅니다. 회의가 <b>진행</b> 상태여야 합니다.
+        <div class="row" style="margin-top:8px"><button type="button" class="mini" id="invite-all">전체 위원에게 안내</button><button type="button" class="sub mini" id="invite-pending">미제출자에게 다시 안내</button></div>
+        <p class="muted" id="invite-msg" style="white-space:pre-wrap;margin:6px 0 0"></p>
+      </div>
       <p class="muted">10초마다 자동 새로고침 · <span id="updated"></span></p>
       <div class="scroll-x"><table class="list"><thead><tr><th>#</th><th>소속·직위</th><th>성명</th><th>상태</th><th>의견</th><th>접수</th><th></th></tr></thead><tbody id="roster"></tbody></table></div>
       <div id="voided"></div>

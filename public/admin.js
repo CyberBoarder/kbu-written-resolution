@@ -10,7 +10,7 @@ async function api(path, method = 'GET', body) {
   const r = await fetch(path, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
   if (r.status === 401 && !path.endsWith('/login')) { showLogin(); throw new Error(j.error); }
-  if (!r.ok) throw new Error(j.error || `오류 (${r.status})`);
+  if (!r.ok) throw Object.assign(new Error(j.error || `오류 (${r.status})`), { retryAfter: j.retryAfter });
   return j;
 }
 const toLocal = (iso) => (iso ? F.kst(iso).slice(0, 16).replace(' ', 'T') : '');
@@ -23,7 +23,16 @@ function showLogin() {
   for (const id of ['code-box', 'mgr-pw']) { $(id).hidden = true; $(id).innerHTML = ''; }
   for (const id of ['meeting', 'roster', 'voided', 'results', 'members-body', 'mgr-list', 'mail-log', 'audit', 'agenda-list']) $(id).innerHTML = '';
 }
+const codes = {};   // 회의별로 이번 접속에서 본 입장 코드 (안내 메일에 자동 입력, 서버에는 해시만 있음)
+// 버튼을 n초 동안 막고 남은 시간을 표시 (재발송 제한)
+function cooldown(btn, sec, label) {
+  if (!sec || sec <= 0) return;
+  const text = label || btn.textContent; btn.disabled = true;
+  const tick = () => { if (sec <= 0) { btn.disabled = false; btn.textContent = text; return; } btn.textContent = `${text} (${sec--}초)`; setTimeout(tick, 1000); };
+  tick();
+}
 function showCode(code, what) {
+  if (meetingId) codes[meetingId] = code;
   $('code-box').hidden = false;
   $('code-box').innerHTML = `${esc(what)} 위원 입장 코드: <span class="code">${esc(code)}</span><br/><span class="muted">이 화면을 벗어나면 다시 볼 수 없습니다. 위원 안내문에 적어 두세요. 안내 링크: <b>${esc(location.origin)}/?code=${esc(code)}</b></span>`;
 }
@@ -72,7 +81,7 @@ function renderStatus() {
   const cls = { 제출완료: 'done', 자료열람: 'mid', 입장: 'mid' };
   $('roster').innerHTML = S.roster.map((m) => `<tr>
     <td>${m.seq}</td><td>${esc(m.org)} ${esc(m.position)}</td><td>${esc(m.name)}</td>
-    <td><span class="tag ${cls[m.status] || ''}">${m.status}</span></td>
+    <td><span class="tag ${cls[m.status] || ''}">${m.status}</span>${m.invitedAt ? `<br/><span class="muted" style="font-size:12px">안내 ${esc(F.kst(m.invitedAt).slice(5, 16))}</span>` : ''}</td>
     <td>${m.vote ? esc(choicesText(m.vote)) : ''}</td>
     <td>${m.vote ? `${esc(m.vote.receiptNo)}<br/><span class="muted">${esc(F.kst(m.vote.submittedAt))}</span>${driveTag(m.vote.id)}` : ''}</td>
     <td style="white-space:nowrap">${m.vote ? `<button data-view="${m.id}">결의서</button> <button class="sub" data-mail="${m.vote.id}" ${S.mailEnabled && m.email ? '' : 'disabled'}>메일</button> <button class="danger" data-void="${m.vote.id}">무효화</button>` : ''}</td></tr>`).join('');
@@ -185,7 +194,11 @@ $('settings').onsubmit = async (e) => {
     const v = el.type === 'datetime-local' ? fromLocal(el.value) : el.value;
     if (b) body.form[b] = v; else body[a] = v;
   }
-  try { $('settings-err').textContent = ''; S = await api(`/api/admin/meeting/${meetingId}`, 'PUT', body); await loadMeetings(meetingId); if (ME.role === 'super') await loadManagers(); $('settings-err').textContent = '저장했습니다.'; }
+  const wasOpen = S.meeting.status === 'open';
+  try { $('settings-err').textContent = ''; S = await api(`/api/admin/meeting/${meetingId}`, 'PUT', body);
+    if (!wasOpen && S.meeting.status === 'open' && S.meeting.open && S.mailEnabled && confirm('회의를 진행으로 바꿨습니다. 지금 위원들에게 안내 메일(입장 링크·코드)을 보낼까요?')) {
+      document.querySelector('[data-tab=status]').click(); setTimeout(() => $('invite-all').click(), 0);
+    } await loadMeetings(meetingId); if (ME.role === 'super') await loadManagers(); $('settings-err').textContent = '저장했습니다.'; }
   catch (x) { $('settings-err').textContent = x.message; }
 };
 $('reissue').onclick = async () => {
@@ -277,7 +290,7 @@ $('members-save').onclick = async () => {
 function renderLog() {
   $('mail-log').innerHTML = S.mail.slice().reverse().map((m) => {
     const who = S.roster.find((x) => x.id === m.memberId);
-    return `<tr><td>${esc(F.kst(m.sentAt))}</td><td>${esc(who ? who.name : m.by === 'test' ? '(시험 메일)' : m.memberId)}</td><td>${esc(m.to)}</td><td>${{ admin: '관리자', test: '시험', member: '위원' }[m.by] || m.by}</td><td>${esc(m.result)}</td></tr>`;
+    return `<tr><td>${esc(F.kst(m.sentAt))}</td><td>${esc(who ? who.name : m.by === 'test' ? '(시험 메일)' : m.memberId)}</td><td>${esc(m.to)}</td><td>${{ admin: '관리자', test: '시험', member: '위원', invite: '안내' }[m.by] || m.by}</td><td>${esc(m.result)}</td></tr>`;
   }).join('');
 }
 $('load-audit').onclick = async () => {
@@ -297,12 +310,29 @@ $('import-file').onchange = async (e) => {
   } catch (x) { alert(`가져오기 실패: ${x.message}`); }
 };
 $('mail-test').onclick = async (e) => {
-  const to = $('mail-test-to').value.trim();
+  const btn = e.target, to = $('mail-test-to').value.trim();
   if (!to) { $('mail-test-msg').textContent = '받을 메일 주소를 입력하세요.'; return; }
-  e.target.disabled = true; $('mail-test-msg').textContent = '보내는 중입니다… (최대 1분)';
-  try { const r = await api(`/api/admin/meeting/${meetingId}/mail-test`, 'POST', { to }); $('mail-test-msg').textContent = `${r.to} 로 보냈습니다. 받은편지함(스팸함 포함)에서 보낸사람·답장 주소·첨부 PDF를 확인하세요.`; await refresh(false); }
-  catch (x) { $('mail-test-msg').textContent = x.message; } finally { e.target.disabled = false; }
+  btn.disabled = true; $('mail-test-msg').textContent = '보내는 중입니다… (최대 1분)';
+  try {
+    const r = await api(`/api/admin/meeting/${meetingId}/mail-test`, 'POST', { to });
+    $('mail-test-msg').textContent = `${r.to} 로 보냈습니다. 받은편지함(스팸함 포함)에서 보낸사람·답장 주소·첨부 PDF를 확인하세요. 다음 시험 메일은 60초 뒤에 보낼 수 있습니다.`;
+    btn.disabled = false; cooldown(btn, 60, '시험 메일 보내기'); await refresh(false);
+  } catch (x) { $('mail-test-msg').textContent = x.message; btn.disabled = false; cooldown(btn, x.retryAfter, '시험 메일 보내기'); }
 };
+async function invite(target, btn) {
+  const what = target === 'pending' ? '아직 제출하지 않은 위원' : '명단의 모든 위원';
+  const code = prompt(`${what}에게 안내 메일을 보냅니다.\n메일에 넣을 현재 위원 입장 코드를 입력하세요.\n(모르면 회의 설정 → 입장 코드 재발급 후 새 코드를 넣으세요)`, codes[meetingId] || '');
+  if (!code) return;
+  const label = btn.textContent; btn.disabled = true; $('invite-msg').textContent = '보내는 중입니다… 위원 수에 따라 1분 넘게 걸릴 수 있습니다.';
+  try {
+    const r = await api(`/api/admin/meeting/${meetingId}/invite`, 'POST', { code, target });
+    codes[meetingId] = code.trim().toUpperCase();
+    $('invite-msg').textContent = `발송 ${r.sent}명${r.failed ? `, 실패 ${r.failed}명(백업·로그의 메일 발송 기록 확인)` : ''}${r.skipped ? `, 생략 ${r.skipped}명(제출했거나 30분 안에 이미 받음)` : ''}${r.noEmail ? `, 이메일 없음 ${r.noEmail}명` : ''}. 다음 안내는 5분 뒤에 보낼 수 있습니다.`;
+    btn.disabled = false; cooldown(btn, 300, label); await refresh(false);
+  } catch (x) { $('invite-msg').textContent = x.message; btn.disabled = false; cooldown(btn, x.retryAfter, label); }
+}
+$('invite-all').onclick = (e) => invite('all', e.target);
+$('invite-pending').onclick = (e) => invite('pending', e.target);
 $('btn-preview').onclick = async () => {
   const w = window.open('about:blank', '_blank');      // 팝업 차단을 피하려고 클릭 즉시 창을 연다
   try { await api(`/api/admin/meeting/${meetingId}/preview`, 'POST', {}); if (w) w.location = '/'; else alert('팝업이 차단되었습니다. 새 탭에서 이 사이트 주소(/)를 열면 미리보기가 시작됩니다.'); }
@@ -311,9 +341,10 @@ $('btn-preview').onclick = async () => {
 $('btn-copy').onclick = async () => {
   const committeeName = prompt('위원회 이름 (다른 위원회면 바꿔 주세요)', S.committee.name);
   if (!committeeName) return;
-  const title = prompt('새 서면결의 이름 (양식 문구와 명단을 복사합니다. 안건·자료는 새로 등록하세요)');
+  const title = prompt('새 서면결의 이름 (양식 문구와 위원 명단을 복사합니다)');
   if (!title) return;
-  try { const r = await api('/api/admin/meetings', 'POST', { copyFrom: meetingId, title, committeeName }); await loadMeetings(r.id); showCode(r.code, '새 회의의'); }
+  const copyAgenda = confirm(`안건 ${S.agenda.length}건과 심의자료도 함께 복제할까요?\n\n확인: 안건·자료까지 복제\n취소: 안건 없이(새 안건 1개) 복제`);
+  try { const r = await api('/api/admin/meetings', 'POST', { copyFrom: meetingId, title, committeeName, copyAgenda }); await loadMeetings(r.id); showCode(r.code, '새 회의의'); }
   catch (x) { alert(x.message); }
 };
 $('btn-new').onclick = async () => {

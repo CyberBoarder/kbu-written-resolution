@@ -94,6 +94,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     assert.equal(st.results.total, 3); assert.equal(st.results.submitted, 1); assert.equal(st.results.agenda[0].counts['수정의견'], 1);
     assert.equal(st.roster.find((r) => r.name === '이 샘플').status, '입장');
     assert.equal(st.meeting.entryCodeHash, undefined, '코드 해시 비노출');
+    // 위원 안내 메일
+    assert.equal((await a(`/api/admin/meeting/${mid}/invite`, { code: 'WRONG1' })).status, 400, '틀린 코드 거부');
+    const inv = await a(`/api/admin/meeting/${mid}/invite`, { code: 'test23', target: 'pending' });
+    assert.equal(inv.status, 200, JSON.stringify(inv.json));
+    assert.deepEqual(inv.json, { sent: 1, failed: 0, skipped: 1, noEmail: 1 }, '제출자 생략·메일 없는 위원 제외');
+    const im = relayCalls.filter((c) => c.action === 'mail').pop();
+    assert.equal(im.to, 'sample@example.com'); assert.ok(im.body.includes('/?code=TEST23') && im.body.includes('OO 규정 개정안') && im.subject.includes('서면결의 요청'));
+    assert.equal((await a(`/api/admin/meeting/${mid}/invite`, { code: 'TEST23' })).status, 429, '안내 메일 발송 간격');
+    assert.ok((await a(`/api/admin/meeting/${mid}`)).json.roster.find((r) => r.name === '이 샘플').invitedAt);
     // 드라이브: 폴더 설정 → 연결 확인 → 기존 제출 저장
     assert.equal((await a(`/api/admin/meeting/${mid}`, { driveFolder: 'not a link' }, 'PUT')).status, 400, '잘못된 폴더 링크');
     assert.equal((await a(`/api/admin/meeting/${mid}`, { driveFolder: 'https://drive.google.com/drive/folders/1AbCdEfGhIjK_lmn?usp=sharing' }, 'PUT')).json.meeting.driveFolderId, '1AbCdEfGhIjK_lmn');
@@ -106,7 +115,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     // 위원회 이름 변경 (상단 표시·메일 발신 이름)
     assert.equal((await a(`/api/admin/meeting/${mid}`, { committeeName: '등록금심의위원회' }, 'PUT')).json.committee.name, '등록금심의위원회');
     assert.equal((await a(`/api/admin/meeting/${mid}`, { committeeName: 'OO위원회' }, 'PUT')).json.committee.name, 'OO위원회');
+    const cpA = await a('/api/admin/meetings', { copyFrom: mid, title: '안건 포함 복제', copyAgenda: true });
+    const cpAs = (await a(`/api/admin/meeting/${cpA.json.id}`)).json;
+    assert.deepEqual(cpAs.agenda.map((x) => x.title), ['OO 규정 개정안'], '안건 복제'); assert.notEqual(cpAs.agenda[0].id, aid);
+    await a(`/api/admin/meeting/${cpA.json.id}`, { status: 'archived' }, 'PUT');
     const cp = await a('/api/admin/meetings', { copyFrom: mid, title: '복제 시험', committeeName: 'AID추진위원회' });
+    assert.deepEqual((await a(`/api/admin/meeting/${cp.json.id}`)).json.agenda.map((x) => x.title), ['새 안건'], '안건 없이 복제');
     assert.equal((await a(`/api/admin/meeting/${cp.json.id}`)).json.committee.name, 'AID추진위원회', '복제 시 위원회 이름 지정');
     let cf = (await a(`/api/admin/meeting/${cp.json.id}`)).json.meeting.form;
     assert.equal(cf.title, 'AID추진위원회 안건 서면결의서'); assert.equal(cf.committeeLabel, 'OO대학교 AID추진위원회', '복제 시 양식도 변경');
@@ -189,6 +203,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const mt = await a(`/api/admin/meeting/${mid}/mail-test`, { to: 'tester@example.com' });
     assert.equal(mt.status, 200, JSON.stringify(mt.json));
     const tm = relayCalls.filter((c) => c.action === 'mail').pop();
+    const again = await a(`/api/admin/meeting/${mid}/mail-test`, { to: 'tester@example.com' });
+    assert.equal(again.status, 429, '시험 메일 재발송 간격'); assert.ok(again.json.retryAfter > 0);
     assert.equal(tm.to, 'tester@example.com'); assert.ok(tm.subject.includes('시험') && tm.html.includes('data:image/png'));
     const stm = (await a(`/api/admin/meeting/${mid}`)).json;
     assert.equal(stm.results.submitted, mtBefore, '시험 메일은 제출 기록 없음'); assert.equal(stm.mail.pop().by, 'test');
@@ -211,7 +227,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     assert.equal((await k2(`/api/admin/meeting/${mid}/preview`, {})).status, 401, '사용중지 담당자는 미리보기 불가');
     // 저장 확인 (파일)
     const saved = JSON.parse(fs.readFileSync(path.join(tmp, 'data', 'db.json'), 'utf8'));
-    assert.equal(saved.votes.length, 2); assert.equal(saved.meetings.length, 4);
+    assert.equal(saved.votes.length, 2); assert.equal(saved.meetings.length, 5);
     console.log('OK — 모든 점검 통과');
   } finally { srv.kill(); relaySrv.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
 })().catch((e) => { console.error('FAIL', e); process.exitCode = 1; });

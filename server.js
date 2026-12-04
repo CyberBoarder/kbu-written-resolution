@@ -190,13 +190,16 @@ const safeFile = (s) => String(s).replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 15
 
 // 메일 발송 테스트: 이 회의의 실제 발신 설정(no-reply·표시 이름·회신 주소)으로 견본 결의서 PDF를 보낸다. 제출 기록은 만들지 않음.
 const SAMPLE_SIG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADwAAAAUCAAAAAD0aAH1AAAAEklEQVR4nGNgGAWjYBSMgqELAATEAAE0eCSYAAAAAElFTkSuQmCC';
+const TEST_MAIL_GAP = 60e3;          // 시험 메일 재발송 간격
 const testMailCount = new Map();   // actor → [시각...]  (ponytail: 메모리 기준, 재시작 시 초기화)
 async function sendTestMail(meeting, to, actor) {
   if (!relayOn()) throw err('메일 릴레이(Apps Script)가 설정되지 않았습니다.');
   to = str(to, 120).toLowerCase();
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) throw err('받을 메일 주소를 확인하세요.');
   const recent = (testMailCount.get(actor) || []).filter((t) => t > Date.now() - 3600e3);
-  if (recent.length >= 10) throw err('메일 발송 테스트는 1시간에 10번까지입니다.', 429);
+  const wait = recent.length ? Math.ceil((recent[recent.length - 1] + TEST_MAIL_GAP - Date.now()) / 1000) : 0;
+  if (wait > 0) throw Object.assign(err(`시험 메일은 ${TEST_MAIL_GAP / 1000}초 간격으로 보낼 수 있습니다. ${wait}초 후 다시 시도하세요.`, 429), { retryAfter: wait });
+  if (recent.length >= 10) throw Object.assign(err('메일 발송 테스트는 1시간에 10번까지입니다.', 429), { retryAfter: Math.ceil((recent[0] + 3600e3 - Date.now()) / 1000) });
   testMailCount.set(actor, [...recent, Date.now()]);
   const committee = byId('committees', meeting.committeeId), owner = ownerOf(meeting);
   const ymd = Form.kst(now()).slice(0, 10).replace(/-/g, '');
@@ -218,6 +221,54 @@ async function sendTestMail(meeting, to, actor) {
   await store.save();
   if (result !== 'ok') throw err(`발송 실패: ${result.slice(4)}`, 502);
   return maskEmail(to);
+}
+
+// ---------- 위원 안내 메일 (입장 코드·링크) ----------
+// 입장 코드는 해시로만 저장하므로, 보내는 사람이 현재 코드를 입력해야 한다(틀리면 거부).
+const INVITE_GAP = 5 * 60e3;              // 같은 회의 안내 발송 간격
+const INVITE_MEMBER_GAP = 30 * 60e3;      // 같은 위원에게 다시 보내는 최소 간격
+function baseUrl(req) {
+  if (env.PUBLIC_BASE_URL) return env.PUBLIC_BASE_URL.replace(/\/+$/, '');
+  const proto = TRUST_PROXY ? String(req.headers['x-forwarded-proto'] || 'https').split(',')[0] : req.socket.encrypted ? 'https' : 'http';
+  return `${proto}://${req.headers.host}`;
+}
+async function sendInvites(meeting, code, target, req, actor) {
+  if (!relayOn()) throw err('메일 릴레이(Apps Script)가 설정되지 않았습니다.');
+  if (!isOpen(meeting)) throw err('회의 상태를 "진행"으로 바꾸고(시작·마감 시각 안) 저장한 뒤 보내세요.');
+  code = normCode(code);
+  if (!code || !safeEq(meeting.entryCodeHash, sha256(code))) throw err('입장 코드가 현재 코드와 다릅니다. 모르면 "입장 코드 재발급" 후 새 코드를 넣으세요.');
+  const wait = meeting.lastInviteAt ? Math.ceil((Date.parse(meeting.lastInviteAt) + INVITE_GAP - Date.now()) / 1000) : 0;
+  if (wait > 0) throw Object.assign(err(`안내 메일은 ${INVITE_GAP / 60e3}분 간격으로 보낼 수 있습니다. ${wait}초 후 다시 시도하세요.`, 429), { retryAfter: wait });
+  meeting.lastInviteAt = now();
+  const committee = byId('committees', meeting.committeeId), owner = ownerOf(meeting);
+  const agenda = agendaOf(meeting.id), link = `${baseUrl(req)}/?code=${code}`;
+  const agendaName = agenda.length > 1 ? `${agenda[0].title} 외 ${agenda.length - 1}건` : (agenda[0] ? agenda[0].title : meeting.title);
+  const due = meeting.closesAt ? `${Form.kst(meeting.closesAt).slice(0, 16)} (KST)까지` : '';
+  const out = { sent: 0, failed: 0, skipped: 0, noEmail: 0 };
+  for (const { mm, member } of rosterOf(meeting.id)) {
+    if (target === 'pending' && activeVote(meeting.id, member.id)) { out.skipped++; continue; }
+    if (!member.email) { out.noEmail++; continue; }
+    if (mm.invitedAt && Date.parse(mm.invitedAt) > Date.now() - INVITE_MEMBER_GAP) { out.skipped++; continue; }
+    const e = Form.esc;
+    const body = `<p>${e(member.name)} 위원님, 안녕하십니까.</p>`
+      + `<p><b>${e(committee.name)}</b>의 <b>「${e(agendaName)}」</b> 안건에 대한 서면결의를 요청드립니다.</p>`
+      + `<ul>${agenda.map((a) => `<li>${e(a.title)}</li>`).join('')}</ul>`
+      + `<p>아래 링크에 접속해 <b>성명(${e(member.name)})</b>을 입력하시고, 심의자료 확인 후 의견을 선택·서명해 주십시오.${due ? ` 기한: <b>${e(due)}</b>` : ''}</p>`
+      + `<p style="font-size:16px">▶ <a href="${e(link)}">${e(link)}</a><br/>입장 코드: <b style="letter-spacing:2px">${e(code)}</b> (링크로 들어오시면 자동 입력됩니다)</p>`
+      + `<p>제출 직후 본인 서명이 들어간 서면결의서가 표시되며, 같은 링크로 다시 들어오시면 언제든 확인하실 수 있습니다.</p>`
+      + `<p>${owner && owner.email ? '문의는 이 메일에 회신해 주십시오.' : '이 메일은 발신 전용입니다.'}</p>`;
+    const notice = Form.documentHtml([`<section class="rf-page"><p class="rf-title">${e(committee.name)} 서면결의 안내</p><p class="rf-gap"></p>${body}</section>`], '서면결의 안내');
+    let result = 'ok';
+    try {
+      await relay({ action: 'mail', to: member.email, subject: `[서면결의 요청] ${committee.name} - ${agendaName}`, body, html: notice, filename: `${safeFile(`${committee.name} 서면결의 안내`)}.pdf`,
+        senderName: `${committee.name} 서면결의${owner ? ` (담당 ${owner.name})` : ''}`, replyTo: owner && owner.email ? owner.email : '', noReply: MAIL_NO_REPLY });
+      mm.invitedAt = now(); out.sent++;
+    } catch (x) { result = `실패: ${x.message}`; out.failed++; }
+    db.mail_log.push({ voteId: null, meetingId: meeting.id, memberId: member.id, to: maskEmail(member.email), by: 'invite', sentAt: now(), result });
+  }
+  audit(actor, meeting.id, '위원 안내 메일', `${target === 'pending' ? '미제출자' : '전체'}: 발송 ${out.sent}, 실패 ${out.failed}, 생략 ${out.skipped}, 메일 없음 ${out.noEmail}`, clientIp(req));
+  await store.save();
+  return out;
 }
 
 async function sendResolutionMail(vote, by) {
@@ -334,7 +385,7 @@ function adminState(meeting) {
     roster: rosterOf(meeting.id).map(({ mm, member }) => {
       const v = activeVote(meeting.id, member.id);
       const status = v ? '제출완료' : mm.viewedAt ? '자료열람' : mm.firstSeenAt ? '입장' : '미입장';
-      return { ...member, seq: mm.seq, status, firstSeenAt: mm.firstSeenAt, viewedAt: mm.viewedAt, vote: v ? publicVote(v) : null };
+      return { ...member, seq: mm.seq, status, firstSeenAt: mm.firstSeenAt, viewedAt: mm.viewedAt, invitedAt: mm.invitedAt || null, vote: v ? publicVote(v) : null };
     }),
     voided: db.votes.filter((v) => v.meetingId === meeting.id && v.voidedAt).map((v) => ({ ...publicVote(v), name: byId('members', v.memberId).name })),
     mail: db.mail_log.filter((m) => m.meetingId === meeting.id),
@@ -633,9 +684,17 @@ async function handle(req, res) {
     };
     if (src) renameInForm(m.form, byId('committees', src.committeeId).name, committee.name);
     db.meetings.push(m);
-    db.agenda_items.push({ id: nextId('agenda_items'), meetingId: m.id, seq: 1, title: '새 안건', formTitle: '', material: null });
+    if (src && b.copyAgenda) {                        // 안건·심의자료까지 복제 (자료 파일은 새 이름으로 복사)
+      for (const a of agendaOf(src.id)) {
+        const item = { id: nextId('agenda_items'), meetingId: m.id, seq: a.seq, title: a.title, formTitle: a.formTitle, material: null };
+        const buf = a.material && await store.getFile(a.material);
+        if (buf) { item.material = `${item.id}-${crypto.randomBytes(4).toString('hex')}${path.extname(a.material)}`; await store.putFile(item.material, buf); }
+        db.agenda_items.push(item);
+      }
+    }
+    if (!agendaOf(m.id).length) db.agenda_items.push({ id: nextId('agenda_items'), meetingId: m.id, seq: 1, title: '새 안건', formTitle: '', material: null });
     if (src) setRoster(m, rosterOf(src.id).map((r) => r.member));
-    audit(actor, m.id, src ? '회의 복제' : '회의 생성', src ? `원본 #${src.id}` : '', ip); await store.save();
+    audit(actor, m.id, src ? '회의 복제' : '회의 생성', src ? `원본 #${src.id}${b.copyAgenda ? ' (안건·자료 포함)' : ''}` : '', ip); await store.save();
     return send(res, 200, { id: m.id, code });
   }
   const mt = p.match(/^\/api\/admin\/meeting\/(\d+)(\/[a-z./-]+)?$/);
@@ -667,6 +726,10 @@ async function handle(req, res) {
       }
       audit(actor, meeting.id, '회의 설정 변경', `상태 ${meeting.status}, 담당 ${ownerName(meeting) || '없음'}`, ip); await store.save();
       return send(res, 200, adminState(meeting));
+    }
+    if (sub === '/invite' && req.method === 'POST') {
+      const b = await readBody(req);
+      return send(res, 200, await sendInvites(meeting, b.code, b.target === 'pending' ? 'pending' : 'all', req, actor));
     }
     if (sub === '/mail-test' && req.method === 'POST') {
       const b = await readBody(req);
@@ -795,7 +858,7 @@ async function main() {
   http.createServer((req, res) => {
     handle(req, res).catch((e) => {
       if (!Number.isInteger(e.code)) console.error(e);
-      if (!res.headersSent) send(res, Number.isInteger(e.code) ? e.code : 500, { error: Number.isInteger(e.code) ? e.message : '서버 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.' });
+      if (!res.headersSent) send(res, Number.isInteger(e.code) ? e.code : 500, { retryAfter: e.retryAfter, error: Number.isInteger(e.code) ? e.message : '서버 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.' });
     });
   }).listen(PORT, HOST, () => console.log(`서면결의 서버 실행: http://localhost:${PORT}  (관리자 /admin, 저장소 ${STORE})`));
 }
