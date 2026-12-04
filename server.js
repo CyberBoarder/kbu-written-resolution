@@ -265,7 +265,9 @@ function inviteDraft(meeting, code, target, req) {
     '감사합니다.',
     ...(owner ? [`${owner.name} 드림`] : []),
   ].join('\n');
-  return { to, noEmail, subject: `[서면결의 요청] ${committee.name} - ${agendaName}`, text, count: rows.length };
+  const recentCut = Date.now() - INVITE_MEMBER_GAP;
+  const recipients = rows.filter((r) => r.member.email).map((r) => ({ name: r.member.name, org: r.member.org, position: r.member.position, email: maskEmail(r.member.email), recent: !!(r.mm.invitedAt && Date.parse(r.mm.invitedAt) > recentCut) }));
+  return { to, noEmail, recipients, subject: `[서면결의 요청] ${committee.name} - ${agendaName}`, text, count: rows.length, open: isOpen(meeting) };
 }
 
 async function sendInvites(meeting, code, target, req, actor) {

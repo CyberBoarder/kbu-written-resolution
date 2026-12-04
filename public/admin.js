@@ -115,7 +115,10 @@ document.addEventListener('click', async (e) => {
       const m = S.roster.find((x) => x.name === v.name) || { name: v.name };
       printPages([pageFor(m, v)], `[무효] ${v.name}`);
     }
-    if (t.dataset.mail) { const r = await api(`/api/admin/vote/${t.dataset.mail}/mail`, 'POST', {}); alert(`${r.to} 로 보냈습니다.`); await refresh(false); }
+    if (t.dataset.mail) {
+      const m = S.roster.find((x) => x.vote && x.vote.id === Number(t.dataset.mail));
+      if (!confirm(`${m ? `${m.org} ${m.position} ${m.name}` : '이 위원'} 님께 제출한 결의서를 메일로 다시 보낼까요?`)) return;
+      const r = await api(`/api/admin/vote/${t.dataset.mail}/mail`, 'POST', {}); alert(`${r.to} 로 보냈습니다.`); await refresh(false); }
     if (t.dataset.void) {
       const reason = prompt('무효화 사유를 입력하세요. (원본은 보관되고, 위원은 다시 제출할 수 있게 됩니다)');
       if (!reason) return;
@@ -319,10 +322,46 @@ $('mail-test').onclick = async (e) => {
     btn.disabled = false; cooldown(btn, 60, '시험 메일 보내기'); await refresh(false);
   } catch (x) { $('mail-test-msg').textContent = x.message; btn.disabled = false; cooldown(btn, x.retryAfter, '시험 메일 보내기'); }
 };
+function confirmSend(d, send) {
+  return new Promise((resolve) => {
+    const box = document.createElement('div');
+    box.className = 'modal';
+    const skipped = d.recipients.filter((r) => r.recent);
+    box.innerHTML = `<form class="sheet" style="max-width:720px"><h2 style="margin-top:0">발송 전 확인</h2>
+      <p class="notice" style="margin-top:0">회의: <b>${esc(S.meeting.title)}</b> (${esc(S.committee.name)})<br/>아래 <b>${send.length}명</b>에게 지금 메일이 발송됩니다. 보낸 메일은 되돌릴 수 없습니다.</p>
+      <div class="scroll-x" style="max-height:220px;overflow:auto"><table class="list"><tr><th>#</th><th>소속·직위</th><th>성명</th><th>메일</th></tr>
+        ${send.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(r.org)} ${esc(r.position)}</td><td>${esc(r.name)}</td><td>${esc(r.email)}</td></tr>`).join('')}</table></div>
+      ${skipped.length ? `<p class="muted">30분 안에 이미 안내받아 제외: ${esc(skipped.map((r) => r.name).join(', '))}</p>` : ''}
+      ${d.noEmail.length ? `<p class="err">이메일이 없어 제외: ${esc(d.noEmail.join(', '))}</p>` : ''}
+      <label class="field"><span>제목</span><input type="text" readonly value="${esc(d.subject)}"/></label>
+      <label class="field"><span>본문 (실제 메일은 같은 내용의 서식 있는 메일 + 안내 PDF)</span><textarea readonly rows="8">${esc(d.text)}</textarea></label>
+      <label class="field"><span>확인을 위해 <b>${send.length}</b> 을(를) 입력하세요</span><input type="text" name="n" inputmode="numeric" autocomplete="off" required/></label>
+      <div class="row"><button type="button" class="sub" data-close>취소</button><button class="danger">${send.length}명에게 발송</button></div></form>`;
+    document.body.append(box);
+    const done = (v) => { box.remove(); resolve(v); };
+    box.querySelector('[data-close]').onclick = () => done(false);
+    box.querySelector('form').onsubmit = (e) => {
+      e.preventDefault();
+      if (e.target.n.value.trim() !== String(send.length)) { e.target.n.setCustomValidity(`${send.length} 을(를) 입력하세요`); e.target.n.reportValidity(); return; }
+      done(true);
+    };
+    box.querySelector('form').n.oninput = (e) => e.target.setCustomValidity('');
+    box.querySelector('[name=n]').focus();
+  });
+}
 async function invite(target, btn) {
   const what = target === 'pending' ? '아직 제출하지 않은 위원' : '명단의 모든 위원';
   const code = prompt(`${what}에게 안내 메일을 보냅니다.\n메일에 넣을 현재 위원 입장 코드를 입력하세요.\n(모르면 회의 설정 → 입장 코드 재발급 후 새 코드를 넣으세요)`, codes[meetingId] || '');
   if (!code) return;
+  // 보내기 전 확인: 받는 사람·제목·본문을 보여 주고, 회의 이름을 직접 입력해야 발송
+  let d;
+  try { d = await api(`/api/admin/meeting/${meetingId}/invite-draft`, 'POST', { code, target }); codes[meetingId] = code.trim().toUpperCase(); }
+  catch (x) { $('invite-msg').textContent = x.message; return; }
+  if (!d.open) { $('invite-msg').textContent = '회의 상태가 "진행"이 아니거나 시작·마감 시각 밖이라 시스템 발송을 할 수 없습니다. 회의 설정을 확인하세요.'; return; }
+  const send = d.recipients.filter((r) => !r.recent);
+  if (!send.length) { $('invite-msg').textContent = '보낼 대상이 없습니다(모두 제출했거나, 30분 안에 이미 안내받았거나, 이메일이 없음).'; return; }
+  const ok = await confirmSend(d, send);
+  if (!ok) { $('invite-msg').textContent = '발송을 취소했습니다.'; return; }
   const label = btn.textContent; btn.disabled = true; $('invite-msg').textContent = '보내는 중입니다… 위원 수에 따라 1분 넘게 걸릴 수 있습니다.';
   try {
     const r = await api(`/api/admin/meeting/${meetingId}/invite`, 'POST', { code, target });

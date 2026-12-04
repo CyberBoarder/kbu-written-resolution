@@ -75,8 +75,11 @@ table.edit tr.locked input[data-k=name] { background: #f1f5f9 }
     <section class="card" data-panel="status">
       <div class="kpi" id="kpi"></div>
       <div class="notice" style="background:#eef2ff">
-        <b>위원 안내 메일</b> — 명단의 위원에게 "서면결의를 해 주세요" 메일(안건명, 입장 링크, 입장 코드, 기한)을 보냅니다. 회의가 <b>진행</b> 상태여야 합니다.
-        <div class="row" style="margin-top:8px"><button type="button" class="mini" id="invite-all">전체 위원에게 안내</button><button type="button" class="sub mini" id="invite-pending">미제출자에게 다시 안내</button><button type="button" class="sub mini" id="draft-all">메일 초안 만들기 (직접 발송)</button></div>
+        <b>위원 안내 메일</b> — 명단의 위원에게 "서면결의를 해 주세요" 메일(안건명, 입장 링크, 입장 코드, 기한)을 보냅니다.
+        <div style="margin-top:10px"><b style="font-size:14px">① 내 메일로 직접 보내기 (권장)</b> <span class="muted">— 받는 사람·제목·본문을 만들어 주면 복사해서 보냅니다.</span></div>
+        <div class="row" style="margin-top:6px"><button type="button" id="draft-all" style="flex:none">메일 초안 만들기</button></div>
+        <div style="margin-top:12px"><b style="font-size:14px">② 시스템이 보내기</b> <span class="muted">— 회의가 <b>진행</b> 상태여야 하며, 보내기 전에 받는 사람과 내용을 확인하는 창이 뜹니다.</span></div>
+        <div class="row" style="margin-top:6px"><button type="button" class="sub mini" id="invite-all" style="flex:none">전체 위원에게 안내</button><button type="button" class="sub mini" id="invite-pending" style="flex:none">미제출자에게 다시 안내</button></div>
         <p class="muted" id="invite-msg" style="white-space:pre-wrap;margin:6px 0 0"></p>
       </div>
       <p class="muted">10초마다 자동 새로고침 · <span id="updated"></span></p>
