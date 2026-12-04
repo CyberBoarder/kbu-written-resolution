@@ -96,6 +96,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     assert.equal(st.meeting.entryCodeHash, undefined, '코드 해시 비노출');
     // 위원 안내 메일
     assert.equal((await a(`/api/admin/meeting/${mid}/invite`, { code: 'WRONG1' })).status, 400, '틀린 코드 거부');
+    assert.equal((await a(`/api/admin/meeting/${mid}/invite-draft`, { code: 'NOPE99' })).status, 400);
+    const dr = (await a(`/api/admin/meeting/${mid}/invite-draft`, { code: 'test23', target: 'pending' })).json;
+    assert.deepEqual(dr.to, ['sample@example.com'], '초안: 미제출자 중 이메일 있는 위원'); assert.equal(dr.noEmail.length, 1);
+    assert.ok(dr.text.includes('/?code=TEST23') && dr.text.includes('입장 코드: TEST23') && dr.subject.includes('서면결의 요청'));
+    assert.equal((await a(`/api/admin/meeting/${mid}/invite-draft`, { code: 'test23' })).json.to.length, 2, '초안: 전체');
     const inv = await a(`/api/admin/meeting/${mid}/invite`, { code: 'test23', target: 'pending' });
     assert.equal(inv.status, 200, JSON.stringify(inv.json));
     assert.deepEqual(inv.json, { sent: 1, failed: 0, skipped: 1, noEmail: 1 }, '제출자 생략·메일 없는 위원 제외');

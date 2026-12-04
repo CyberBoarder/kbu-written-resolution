@@ -331,6 +331,33 @@ async function invite(target, btn) {
     btn.disabled = false; cooldown(btn, 300, label); await refresh(false);
   } catch (x) { $('invite-msg').textContent = x.message; btn.disabled = false; cooldown(btn, x.retryAfter, label); }
 }
+$('draft-all').onclick = async () => {
+  const pending = S.results.submitted > 0 && confirm(`이미 제출한 위원이 ${S.results.submitted}명 있습니다.\n\n확인: 미제출자만 받는 사람에 넣기\n취소: 전체 위원`);
+  const code = prompt('메일에 넣을 현재 위원 입장 코드를 입력하세요.\n(모르면 회의 설정 → 입장 코드 재발급 후 새 코드를 넣으세요)', codes[meetingId] || '');
+  if (!code) return;
+  let d;
+  try { d = await api(`/api/admin/meeting/${meetingId}/invite-draft`, 'POST', { code, target: pending ? 'pending' : 'all' }); codes[meetingId] = code.trim().toUpperCase(); }
+  catch (x) { $('invite-msg').textContent = x.message; return; }
+  const box = document.createElement('div');
+  box.className = 'modal';
+  const field = (id, label, value, rows) => `<label class="field"><span>${label} <button type="button" class="sub mini" data-copy="${id}">복사</button></span><textarea id="${id}" readonly rows="${rows}" style="min-height:0">${esc(value)}</textarea></label>`;
+  box.innerHTML = `<div class="sheet" style="max-width:720px"><h2 style="margin-top:0">안내 메일 초안</h2>
+    <p class="muted">각 칸의 <b>복사</b>를 눌러 본인 메일(학교 Gmail 등)에 붙여넣어 보내세요. 위원끼리 서로의 주소가 보이지 않게 <b>받는 사람은 "숨은참조(BCC)"</b>에 넣고, 받는사람 칸에는 본인 주소를 넣는 것을 권장합니다.</p>
+    ${field('d-to', `숨은참조(BCC) — ${d.to.length}명`, d.to.join(', '), 3)}
+    ${d.noEmail.length ? `<p class="err">이메일이 없어 빠진 위원: ${esc(d.noEmail.join(', '))} — 따로 안내하세요.</p>` : ''}
+    ${field('d-subject', '제목', d.subject, 1)}
+    ${field('d-text', '본문', d.text, 16)}
+    <div class="row"><a class="btn sub" target="_blank" rel="noopener" href="https://mail.google.com/mail/?view=cm&fs=1&bcc=${encodeURIComponent(d.to.join(','))}&su=${encodeURIComponent(d.subject)}&body=${encodeURIComponent(d.text)}">Gmail 새 메일로 열기</a><button type="button" data-close>닫기</button></div>
+    <p class="muted" id="d-msg"></p></div>`;
+  document.body.append(box);
+  box.onclick = async (e) => {
+    if (e.target.dataset.close !== undefined || e.target === box) return box.remove();
+    const id = e.target.dataset.copy; if (!id) return;
+    const ta = box.querySelector(`#${id}`);
+    try { await navigator.clipboard.writeText(ta.value); } catch { ta.select(); document.execCommand('copy'); }
+    box.querySelector('#d-msg').textContent = '복사했습니다. 메일 쓰기 화면에 붙여넣으세요.';
+  };
+};
 $('invite-all').onclick = (e) => invite('all', e.target);
 $('invite-pending').onclick = (e) => invite('pending', e.target);
 $('btn-preview').onclick = async () => {

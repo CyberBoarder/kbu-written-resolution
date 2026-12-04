@@ -232,6 +232,42 @@ function baseUrl(req) {
   const proto = TRUST_PROXY ? String(req.headers['x-forwarded-proto'] || 'https').split(',')[0] : req.socket.encrypted ? 'https' : 'http';
   return `${proto}://${req.headers.host}`;
 }
+// 안내 메일 초안: 담당자가 본인 메일로 직접 보내도록 받는 사람·제목·본문(일반 텍스트)만 만들어 준다. 발송·기록 변경 없음.
+function inviteDraft(meeting, code, target, req) {
+  code = normCode(code);
+  if (!code || !safeEq(meeting.entryCodeHash, sha256(code))) throw err('입장 코드가 현재 코드와 다릅니다. 모르면 "입장 코드 재발급" 후 새 코드를 넣으세요.');
+  const committee = byId('committees', meeting.committeeId), owner = ownerOf(meeting);
+  const agenda = agendaOf(meeting.id), link = `${baseUrl(req)}/?code=${code}`;
+  const agendaName = agenda.length > 1 ? `${agenda[0].title} 외 ${agenda.length - 1}건` : (agenda[0] ? agenda[0].title : meeting.title);
+  const due = meeting.closesAt ? `${Form.kst(meeting.closesAt).slice(0, 16)}까지` : '';
+  const rows = rosterOf(meeting.id).filter(({ member }) => target !== 'pending' || !activeVote(meeting.id, member.id));
+  const to = rows.filter((r) => r.member.email).map((r) => r.member.email);
+  const noEmail = rows.filter((r) => !r.member.email).map((r) => `${r.member.org} ${r.member.position} ${r.member.name}`);
+  const text = [
+    '위원님 안녕하십니까.',
+    '',
+    `${committee.name}의 「${agendaName}」 안건에 대하여 서면결의를 요청드립니다.`,
+    '',
+    '■ 안건',
+    ...agenda.map((a) => `  - ${a.title}`),
+    '',
+    '■ 참여 방법',
+    `  1. 아래 링크에 접속합니다. (입장 코드는 자동 입력됩니다)`,
+    `     ${link}`,
+    `  2. 위원님 성명을 입력합니다.`,
+    `  3. 심의자료를 확인한 뒤 원안찬성 / 반대 / 수정의견 중 하나를 선택하고 서명합니다.`,
+    '',
+    `■ 입장 코드: ${code}`,
+    ...(due ? [`■ 기한: ${due}`] : []),
+    '',
+    '제출 직후 본인 서명이 들어간 서면결의서가 표시되며, 같은 링크로 다시 들어오시면 언제든 확인하실 수 있습니다.',
+    '',
+    '감사합니다.',
+    ...(owner ? [`${owner.name} 드림`] : []),
+  ].join('\n');
+  return { to, noEmail, subject: `[서면결의 요청] ${committee.name} - ${agendaName}`, text, count: rows.length };
+}
+
 async function sendInvites(meeting, code, target, req, actor) {
   if (!relayOn()) throw err('메일 릴레이(Apps Script)가 설정되지 않았습니다.');
   if (!isOpen(meeting)) throw err('회의 상태를 "진행"으로 바꾸고(시작·마감 시각 안) 저장한 뒤 보내세요.');
@@ -726,6 +762,12 @@ async function handle(req, res) {
       }
       audit(actor, meeting.id, '회의 설정 변경', `상태 ${meeting.status}, 담당 ${ownerName(meeting) || '없음'}`, ip); await store.save();
       return send(res, 200, adminState(meeting));
+    }
+    if (sub === '/invite-draft' && req.method === 'POST') {
+      const b = await readBody(req);
+      const d = inviteDraft(meeting, b.code, b.target === 'pending' ? 'pending' : 'all', req);
+      audit(actor, meeting.id, '안내 메일 초안 생성', `${b.target === 'pending' ? '미제출자' : '전체'} ${d.to.length}명`, ip); await store.save();
+      return send(res, 200, d);
     }
     if (sub === '/invite' && req.method === 'POST') {
       const b = await readBody(req);
