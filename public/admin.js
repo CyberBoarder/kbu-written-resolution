@@ -168,6 +168,7 @@ function fillOwner() {
 function renderSettings() {
   const f = $('settings'), m = S.meeting;
   if (ME.role === 'super') fillOwner();
+  if (!$('mail-test-to').value) $('mail-test-to').value = ME.email || '';
   for (const el of f.elements) {
     if (!el.name) continue;
     const [a, b] = el.name.split('.');
@@ -276,7 +277,7 @@ $('members-save').onclick = async () => {
 function renderLog() {
   $('mail-log').innerHTML = S.mail.slice().reverse().map((m) => {
     const who = S.roster.find((x) => x.id === m.memberId);
-    return `<tr><td>${esc(F.kst(m.sentAt))}</td><td>${esc(who ? who.name : m.memberId)}</td><td>${esc(m.to)}</td><td>${m.by === 'admin' ? '관리자' : '위원'}</td><td>${esc(m.result)}</td></tr>`;
+    return `<tr><td>${esc(F.kst(m.sentAt))}</td><td>${esc(who ? who.name : m.by === 'test' ? '(시험 메일)' : m.memberId)}</td><td>${esc(m.to)}</td><td>${{ admin: '관리자', test: '시험', member: '위원' }[m.by] || m.by}</td><td>${esc(m.result)}</td></tr>`;
   }).join('');
 }
 $('load-audit').onclick = async () => {
@@ -294,6 +295,13 @@ $('import-file').onchange = async (e) => {
     const r = await api('/api/admin/import', 'POST', JSON.parse(await file.text()));
     await loadMeetings(r.id); showCode(r.code, '가져온 회의의');
   } catch (x) { alert(`가져오기 실패: ${x.message}`); }
+};
+$('mail-test').onclick = async (e) => {
+  const to = $('mail-test-to').value.trim();
+  if (!to) { $('mail-test-msg').textContent = '받을 메일 주소를 입력하세요.'; return; }
+  e.target.disabled = true; $('mail-test-msg').textContent = '보내는 중입니다… (최대 1분)';
+  try { const r = await api(`/api/admin/meeting/${meetingId}/mail-test`, 'POST', { to }); $('mail-test-msg').textContent = `${r.to} 로 보냈습니다. 받은편지함(스팸함 포함)에서 보낸사람·답장 주소·첨부 PDF를 확인하세요.`; await refresh(false); }
+  catch (x) { $('mail-test-msg').textContent = x.message; } finally { e.target.disabled = false; }
 };
 $('btn-preview').onclick = async () => {
   const w = window.open('about:blank', '_blank');      // 팝업 차단을 피하려고 클릭 즉시 창을 연다

@@ -112,6 +112,13 @@ table.edit tr.locked input[data-k=name] { background: #f1f5f9 }
         <button type="button" class="sub" id="drive-check" style="flex:none">연결 확인</button>
       </div>
       <p class="muted" id="drive-check-msg" style="white-space:pre-wrap"></p>
+      <h3>메일 발송 테스트</h3>
+      <p class="muted">이 회의의 실제 발신 설정(보낸사람 이름, no-reply, 담당자 회신 주소)으로 견본 결의서 PDF를 보냅니다. 제출 기록은 남지 않고, 메일 발송 기록에 "시험"으로 남습니다. 담당자를 바꿨다면 먼저 <b>저장</b>하세요.</p>
+      <div class="row" style="align-items:end">
+        <label class="field" style="flex:4;margin:0"><span>받을 메일 주소</span><input type="email" id="mail-test-to" placeholder="본인 메일 주소" autocomplete="email"/></label>
+        <button type="button" class="sub" id="mail-test" style="flex:none">시험 메일 보내기</button>
+      </div>
+      <p class="muted" id="mail-test-msg" style="white-space:pre-wrap"></p>
       <h3>서면결의서 양식 문구</h3>
       <div class="grid2">
         <label class="field"><span>제목</span><input type="text" name="form.title"/></label>

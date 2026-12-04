@@ -183,6 +183,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     assert.equal((await client()('/api/admin/login', { loginId: 'kim.cs', password: 'new-password-123' })).status, 401);
     const backup = (await a('/api/admin/backup')).json;
     assert.ok(backup.managers.length === 1 && !backup.managers[0].hash, '백업에 비밀번호 해시 제외');
+    // 메일 발송 테스트
+    const mtBefore = (await a(`/api/admin/meeting/${mid}`)).json.results.submitted;
+    assert.equal((await a(`/api/admin/meeting/${mid}/mail-test`, { to: 'bad' })).status, 400);
+    const mt = await a(`/api/admin/meeting/${mid}/mail-test`, { to: 'tester@example.com' });
+    assert.equal(mt.status, 200, JSON.stringify(mt.json));
+    const tm = relayCalls.filter((c) => c.action === 'mail').pop();
+    assert.equal(tm.to, 'tester@example.com'); assert.ok(tm.subject.includes('시험') && tm.html.includes('data:image/png'));
+    const stm = (await a(`/api/admin/meeting/${mid}`)).json;
+    assert.equal(stm.results.submitted, mtBefore, '시험 메일은 제출 기록 없음'); assert.equal(stm.mail.pop().by, 'test');
+    assert.equal((await k2(`/api/admin/meeting/${mid}/mail-test`, { to: 'x@example.com' })).status, 401);
     // 위원 화면 미리보기: 기록 남지 않음, 권한 있는 회의만
     const pv = client();
     assert.equal((await pv('/api/admin/login', { loginId: 'admin', password: 'test-admin-pw' })).status, 200);

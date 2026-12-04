@@ -188,6 +188,38 @@ async function relay(body) {
 const ownerOf = (m) => (m.ownerId ? db.managers.find((x) => x.id === m.ownerId) : null);
 const safeFile = (s) => String(s).replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 150);
 
+// 메일 발송 테스트: 이 회의의 실제 발신 설정(no-reply·표시 이름·회신 주소)으로 견본 결의서 PDF를 보낸다. 제출 기록은 만들지 않음.
+const SAMPLE_SIG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADwAAAAUCAAAAAD0aAH1AAAAEklEQVR4nGNgGAWjYBSMgqELAATEAAE0eCSYAAAAAElFTkSuQmCC';
+const testMailCount = new Map();   // actor → [시각...]  (ponytail: 메모리 기준, 재시작 시 초기화)
+async function sendTestMail(meeting, to, actor) {
+  if (!relayOn()) throw err('메일 릴레이(Apps Script)가 설정되지 않았습니다.');
+  to = str(to, 120).toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) throw err('받을 메일 주소를 확인하세요.');
+  const recent = (testMailCount.get(actor) || []).filter((t) => t > Date.now() - 3600e3);
+  if (recent.length >= 10) throw err('메일 발송 테스트는 1시간에 10번까지입니다.', 429);
+  testMailCount.set(actor, [...recent, Date.now()]);
+  const committee = byId('committees', meeting.committeeId), owner = ownerOf(meeting);
+  const ymd = Form.kst(now()).slice(0, 10).replace(/-/g, '');
+  const vote = { receiptNo: `시험-${ymd}`, submittedAt: now(), confirmCode: 'TEST-0000', signature: SAMPLE_SIG,
+    items: agendaOf(meeting.id).map((a) => ({ agendaId: a.id, choice: '원안찬성', opinion: '' })) };
+  const sample = { org: '(시험)', position: '위원', name: '홍길동' };
+  const title = `[시험] ${meeting.form.title}`;
+  const html = Form.documentHtml([Form.page(formData(meeting, sample, vote))], title);
+  const bodyHtml = '<p><b>메일 발송 테스트입니다.</b> 위원에게 가는 메일과 같은 발신 설정으로 보냈습니다.</p>'
+    + '<p>확인할 것: ① 보낸사람 이름·주소 ② 답장을 눌렀을 때 받는 사람(담당자 메일) ③ 첨부 PDF의 양식과 서명 자리의 검은 사각형(서명 이미지 표시 확인)</p>'
+    + `<p>회의: ${Form.esc(meeting.title)} · 회신 주소: ${owner && owner.email ? Form.esc(owner.email) : '없음(담당자 이메일 미등록)'}</p>`;
+  let result = 'ok';
+  try {
+    await relay({ action: 'mail', to, subject: `[서면결의 시험] ${meeting.form.title}`, body: bodyHtml, html, filename: `${safeFile(title)}.pdf`,
+      senderName: `${committee.name} 서면결의${owner ? ` (담당 ${owner.name})` : ''}`, replyTo: owner && owner.email ? owner.email : '', noReply: MAIL_NO_REPLY });
+  } catch (e) { result = `실패: ${e.message}`; }
+  db.mail_log.push({ voteId: null, meetingId: meeting.id, memberId: null, to: maskEmail(to), by: 'test', sentAt: now(), result });
+  audit(actor, meeting.id, '메일 발송 테스트', `${maskEmail(to)} ${result}`);
+  await store.save();
+  if (result !== 'ok') throw err(`발송 실패: ${result.slice(4)}`, 502);
+  return maskEmail(to);
+}
+
 async function sendResolutionMail(vote, by) {
   const meeting = byId('meetings', vote.meetingId), member = byId('members', vote.memberId);
   if (!relayOn()) throw err('메일 발송이 아직 설정되지 않았습니다. 인쇄/PDF 저장을 이용해 주세요.');
@@ -516,7 +548,7 @@ async function handle(req, res) {
   const actor = actorOf(admin);
   const canSee = (m) => !!m && (isSuper || m.ownerId === admin.managerId);
   if (p === '/api/admin/logout' && req.method === 'POST') { sessions.delete(admin.token); res.setHeader('Set-Cookie', 'asid=; Path=/; Max-Age=0'); return send(res, 200, { ok: true }); }
-  if (p === '/api/admin/me' && req.method === 'GET') return send(res, 200, { role: admin.role, name: isSuper ? '전체 관리자' : me.name, loginId: isSuper ? 'admin' : me.loginId });
+  if (p === '/api/admin/me' && req.method === 'GET') return send(res, 200, { role: admin.role, name: isSuper ? '전체 관리자' : me.name, loginId: isSuper ? 'admin' : me.loginId, email: isSuper ? '' : me.email });
   if (p === '/api/admin/password' && req.method === 'POST') {          // 담당자 본인 비밀번호 변경
     if (isSuper) return send(res, 400, { error: '전체 관리자 비밀번호는 서버 환경변수(ADMIN_PASSWORD)에서 바꿉니다.' });
     const b = await readBody(req);
@@ -606,7 +638,7 @@ async function handle(req, res) {
     audit(actor, m.id, src ? '회의 복제' : '회의 생성', src ? `원본 #${src.id}` : '', ip); await store.save();
     return send(res, 200, { id: m.id, code });
   }
-  const mt = p.match(/^\/api\/admin\/meeting\/(\d+)(\/[a-z./]+)?$/);
+  const mt = p.match(/^\/api\/admin\/meeting\/(\d+)(\/[a-z./-]+)?$/);
   if (mt) {
     const meeting = byId('meetings', mt[1]);
     if (!canSee(meeting)) return send(res, 404, { error: '회의가 없습니다.' });
@@ -635,6 +667,10 @@ async function handle(req, res) {
       }
       audit(actor, meeting.id, '회의 설정 변경', `상태 ${meeting.status}, 담당 ${ownerName(meeting) || '없음'}`, ip); await store.save();
       return send(res, 200, adminState(meeting));
+    }
+    if (sub === '/mail-test' && req.method === 'POST') {
+      const b = await readBody(req);
+      return send(res, 200, { ok: true, to: await sendTestMail(meeting, b.to, actor) });
     }
     if (sub === '/preview' && req.method === 'POST') {    // 위원 화면 미리보기 세션 (기록 남지 않음)
       newSession(res, req, { kind: 'member', preview: true, meetingId: meeting.id, state: { consent: false, viewed: false, vote: null } });
